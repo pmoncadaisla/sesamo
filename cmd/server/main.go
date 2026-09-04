@@ -106,6 +106,7 @@ func main() {
 	itemService := service.NewItemService(itemRepo, vaultRepo, vaultKeyRepo)
 	teamService := service.NewTeamService(teamRepo, userRepo, mail)
 	shareLinkService := service.NewShareLinkService(shareLinkRepo, vaultRepo, itemRepo, teamRepo)
+	accountResetService := service.NewAccountResetService(repository.NewAccountResetRepository(db), userRepo, teamRepo, mail)
 
 	// Handlers
 	authHandler := handler.NewAuthHandler(authService)
@@ -120,6 +121,7 @@ func main() {
 	deviceHandler := handler.NewDeviceHandler(deviceRepo)
 	ssoHandler := handler.NewSSOHandler(ssoRegistry, cfg.JWTSecret, cfg.AppBaseURL, userRepo, mail)
 	passkeyHandler := handler.NewPasskeyHandler(repository.NewPasskeyRepository(db), cfg.JWTSecret, cfg.AppBaseURL)
+	accountResetHandler := handler.NewAccountResetHandler(accountResetService, userRepo)
 
 	if len(cfg.AdminEmails) > 0 {
 		log.Printf("Admin panel enabled for %d email(s)", len(cfg.AdminEmails))
@@ -128,7 +130,7 @@ func main() {
 	// Router
 	r := router.Setup(
 		authHandler, vaultHandler, itemHandler, teamHandler, userHandler, shareLinkHandler, settingsHandler,
-		deviceHandler, ssoHandler, passkeyHandler, deviceRepo,
+		deviceHandler, ssoHandler, passkeyHandler, accountResetHandler, deviceRepo,
 		cfg.JWTSecret, cfg.CORSOrigins,
 		cfg.IAPEnabled, iapValidator, userRepo, cfg.AdminEmails,
 		cfg.SignupEnabled,

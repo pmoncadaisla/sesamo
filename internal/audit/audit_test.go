@@ -199,3 +199,36 @@ func TestSetOutputNilIsSafe(t *testing.T) {
 	}()
 	Emit("noop", "server", nil)
 }
+
+func TestMiddlewareCopiesPrefixedContextFields(t *testing.T) {
+	uid := uuid.New()
+	events := capture(t, func() {
+		gin.SetMode(gin.TestMode)
+		r := gin.New()
+		r.Use(func(c *gin.Context) { c.Set(middleware.UserIDKey, uid) })
+		r.Use(Middleware(nil))
+		r.POST("/api/admin/users/reset", func(c *gin.Context) {
+			c.Set(FieldPrefix+"target_email", "ana@example.com")
+			c.Set("not_an_audit_key", "ignored")
+			c.JSON(200, gin.H{})
+		})
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/users/reset", nil)
+		r.ServeHTTP(httptest.NewRecorder(), req)
+	})
+	if len(events) != 1 {
+		t.Fatalf("expected 1 event, got %d", len(events))
+	}
+	ev := events[0]
+	if ev["action"] != "account.reset_by_admin" {
+		t.Fatalf("action = %v", ev["action"])
+	}
+	if ev["target_email"] != "ana@example.com" {
+		t.Fatalf("target_email = %v, want the handler-set field", ev["target_email"])
+	}
+	if _, present := ev["not_an_audit_key"]; present {
+		t.Fatal("only audit.-prefixed keys may leak into events")
+	}
+	if ev["user_id"] != uid.String() {
+		t.Fatalf("user_id = %v, want actor", ev["user_id"])
+	}
+}

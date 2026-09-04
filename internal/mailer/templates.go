@@ -170,3 +170,61 @@ func RenderPromoteAdmins(team, actor, member string) (subject, html, text string
 		member, team, actor), "", "")
 	return subject, html, text, nil
 }
+
+var accountResetBody = template.Must(template.New("account_reset").Parse(
+	`<p>Hola,</p>
+<p>Tu cuenta de S&eacute;samo se ha reseteado{{if .Actor}} por <strong>{{.Actor}}</strong>{{else}} desde tu propia sesi&oacute;n{{end}}. Al no disponer de tu contrase&ntilde;a maestra ni de tu clave de recuperaci&oacute;n, tus <strong>cajas fuertes personales se han eliminado</strong>: estaban cifradas con una clave que nadie m&aacute;s ten&iacute;a, tampoco nosotros.</p>
+<p>Las cajas fuertes compartidas con tus equipos se conservan. Un administrador de cada equipo te las volver&aacute; a compartir la pr&oacute;xima vez que abra el equipo en S&eacute;samo.</p>
+<p>Las passkeys y los dispositivos vinculados a la cuenta han dejado de funcionar. La pr&oacute;xima vez que entres crear&aacute;s una nueva contrase&ntilde;a maestra y recibir&aacute;s una nueva clave de recuperaci&oacute;n.</p>
+<p><strong>Si no has sido t&uacute;</strong>, contacta cuanto antes con un administrador de S&eacute;samo.</p>`))
+
+var accountResetAdminsBody = template.Must(template.New("account_reset_admins").Parse(
+	`<p>Hola,</p>
+<p><strong>{{.Member}}</strong>, miembro de tu equipo <strong>{{.Team}}</strong>, ha reseteado su cuenta de S&eacute;samo{{if .Actor}} (reset realizado por {{.Actor}}){{end}}. Ha perdido el acceso a las cajas fuertes del equipo.</p>
+<p>Lo recuperar&aacute; autom&aacute;ticamente la pr&oacute;xima vez que un administrador del equipo abra S&eacute;samo: la app volver&aacute; a compartirle las cajas fuertes con su nueva clave.</p>
+<p>Si el reset no te cuadra, comprueba con esa persona antes de abrir el equipo y, en caso de duda, ret&iacute;rala del equipo.</p>`))
+
+// RenderAccountReset builds the email sent to the owner of a reset account.
+// actor is the admin who did it, or "" when the user reset it themselves.
+// baseURL, when non-empty, adds a button linking to the app.
+func RenderAccountReset(actor, baseURL string) (subject, html, text string, err error) {
+	subject = "Tu cuenta de Sésamo se ha reseteado"
+	body, err := renderBody(accountResetBody, map[string]string{"Actor": actor})
+	if err != nil {
+		return "", "", "", err
+	}
+	html, err = renderCard(cardData{Title: subject, Body: body, ButtonURL: baseURL, ButtonLabel: "Abrir Sésamo"})
+	if err != nil {
+		return "", "", "", err
+	}
+	who := "desde tu propia sesión"
+	if actor != "" {
+		who = "por " + actor
+	}
+	text = renderTextCard(fmt.Sprintf(
+		"Hola,\n\nTu cuenta de Sésamo se ha reseteado %s. Al no disponer de tu contraseña maestra ni de tu clave de recuperación, tus cajas fuertes personales se han eliminado: estaban cifradas con una clave que nadie más tenía, tampoco nosotros.\n\nLas cajas fuertes compartidas con tus equipos se conservan. Un administrador de cada equipo te las volverá a compartir la próxima vez que abra el equipo en Sésamo.\n\nLas passkeys y los dispositivos vinculados a la cuenta han dejado de funcionar. La próxima vez que entres crearás una nueva contraseña maestra y recibirás una nueva clave de recuperación.\n\nSi no has sido tú, contacta cuanto antes con un administrador de Sésamo.\n",
+		who), baseURL, "Abrir Sésamo")
+	return subject, html, text, nil
+}
+
+// RenderAccountResetAdmins builds the email sent to the admins of every team
+// the reset user belongs to. actor is "" for a self-service reset.
+func RenderAccountResetAdmins(team, member, actor string) (subject, html, text string, err error) {
+	subject = fmt.Sprintf("%s ha reseteado su cuenta (equipo %s)", member, team)
+	body, err := renderBody(accountResetAdminsBody, map[string]string{"Team": team, "Member": member, "Actor": actor})
+	if err != nil {
+		return "", "", "", err
+	}
+	html, err = renderCard(cardData{Title: subject, Body: body})
+	if err != nil {
+		return "", "", "", err
+	}
+	by := ""
+	if actor != "" {
+		by = " (reset realizado por " + actor + ")"
+	}
+	text = renderTextCard(fmt.Sprintf(
+		"Hola,\n\n%s, miembro de tu equipo %s, ha reseteado su cuenta de Sésamo%s. Ha perdido el acceso a las cajas fuertes del equipo.\n\nLo recuperará automáticamente la próxima vez que un administrador del equipo abra Sésamo: la app volverá a compartirle las cajas fuertes con su nueva clave.\n\nSi el reset no te cuadra, comprueba con esa persona antes de abrir el equipo y, en caso de duda, retírala del equipo.\n",
+		member, team, by), "", "")
+	return subject, html, text, nil
+}

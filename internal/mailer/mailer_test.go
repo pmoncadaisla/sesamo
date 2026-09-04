@@ -230,3 +230,57 @@ func TestCustomFromIsRespected(t *testing.T) {
 		t.Errorf("custom from overridden: %q", m.from)
 	}
 }
+
+func TestRenderAccountReset(t *testing.T) {
+	subject, html, text, err := RenderAccountReset("", "https://app.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if subject != "Tu cuenta de Sésamo se ha reseteado" {
+		t.Errorf("subject = %q", subject)
+	}
+	for _, want := range []string{"desde tu propia sesi&oacute;n", "cajas fuertes personales se han eliminado", "https://app.test"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("html missing %q", want)
+		}
+	}
+	if !strings.Contains(text, "desde tu propia sesión") {
+		t.Errorf("text missing self-service wording: %q", text)
+	}
+
+	_, html, text, err = RenderAccountReset("Root Admin", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(html, "por <strong>Root Admin</strong>") || !strings.Contains(text, "por Root Admin") {
+		t.Errorf("admin actor missing from email: %q", text)
+	}
+	if strings.Contains(html, "href=") {
+		t.Error("no button expected without a base URL")
+	}
+}
+
+func TestRenderAccountResetAdmins(t *testing.T) {
+	subject, html, text, err := RenderAccountResetAdmins("Infra", "Ana", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if subject != "Ana ha reseteado su cuenta (equipo Infra)" {
+		t.Errorf("subject = %q", subject)
+	}
+	if !strings.Contains(html, "<strong>Ana</strong>") || !strings.Contains(html, "<strong>Infra</strong>") {
+		t.Errorf("html missing member/team: %s", html)
+	}
+	if strings.Contains(html, "reset realizado por") || strings.Contains(text, "reset realizado por") {
+		t.Error("self-service reset must not name an actor")
+	}
+	_, html, _, _ = RenderAccountResetAdmins("Infra", "Ana", "Root Admin")
+	if !strings.Contains(html, "reset realizado por Root Admin") {
+		t.Error("admin reset must name the actor")
+	}
+	// Escaping: names come from users.
+	_, html, _, _ = RenderAccountResetAdmins("<b>x</b>", "Ana", "")
+	if strings.Contains(html, "<b>x</b>") {
+		t.Error("team name must be HTML-escaped")
+	}
+}

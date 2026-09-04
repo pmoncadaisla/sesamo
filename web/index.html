@@ -122,6 +122,7 @@
       <button class="btn btn-secondary btn-passkey" id="btn-iap-unlock-passkey" style="display:none">
         <span data-icon="key" data-icon-size="15"></span> <span data-i18n="passkeyAuth.unlock">Desbloquear con passkey</span>
       </button>
+      <p><button class="link-btn" id="btn-iap-forgot" data-i18n="auth.iap.forgot">¿Has olvidado tu contraseña maestra?</button></p>
     </div>
   </div>
 
@@ -854,6 +855,38 @@
     <div class="modal-actions">
       <button class="btn btn-secondary" id="btn-cancel-global-settings" data-i18n="actions.cancel">Cancelar</button>
       <button class="btn btn-primary" id="btn-save-global-settings" data-i18n="actions.save">Guardar</button>
+    </div>
+    <hr class="modal-separator">
+    <div class="form-group">
+      <label data-i18n="settings.resetUser">Resetear la cuenta de una persona</label>
+      <p class="form-hint" data-i18n="settings.resetUser.hint">Para quien ha olvidado su contraseña maestra y no tiene la clave de recuperación. Pierde sus cajas fuertes personales; las de equipo se le vuelven a compartir.</p>
+      <div class="inline-form">
+        <input type="email" id="admin-reset-email" placeholder="Email de la persona" data-i18n-placeholder="settings.resetUser.placeholder" autocomplete="off">
+        <button class="btn btn-danger" id="btn-admin-reset-account" data-i18n="settings.resetUser.submit">Resetear cuenta</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL: Reset own account (forgotten master password, no recovery key) -->
+<div class="modal-overlay" id="modal-reset-account">
+  <div class="modal">
+    <h3><span data-icon="unlock" data-icon-size="17"></span> <span data-i18n="reset.title">Resetear mi cuenta</span></h3>
+    <p data-i18n="reset.intro">Sin tu contraseña maestra ni tu clave de recuperación nadie puede descifrar tus datos, tampoco nosotros. Resetear la cuenta la deja como nueva:</p>
+    <ul class="reset-consequences">
+      <li data-i18n="reset.lossPersonal">Tus cajas fuertes personales y todo lo que contienen se eliminan para siempre.</li>
+      <li data-i18n="reset.keepShared">Las cajas fuertes compartidas con tus equipos se conservan: un administrador de cada equipo te las volverá a compartir al abrir el equipo.</li>
+      <li data-i18n="reset.devices">Tus passkeys y dispositivos vinculados dejan de funcionar.</li>
+    </ul>
+    <p data-i18n="reset.next">A continuación crearás una nueva contraseña maestra y recibirás una nueva clave de recuperación.</p>
+    <p class="form-hint"><span data-i18n="reset.haveKey">¿Tienes tu clave de recuperación? Úsala en su lugar y no perderás nada.</span> <button class="link-btn" id="btn-reset-use-recovery" data-i18n="reset.useRecovery">Usar la clave de recuperación</button></p>
+    <div class="form-group">
+      <label data-i18n="reset.confirmLabel">Escribe tu email para confirmar</label>
+      <input type="email" id="reset-confirm-email" placeholder="tu@ejemplo.com" data-i18n-placeholder="auth.email.placeholder" autocomplete="off">
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" id="btn-cancel-reset-account" data-i18n="actions.cancel">Cancelar</button>
+      <button class="btn btn-danger" id="btn-confirm-reset-account" data-i18n="reset.submit">Resetear mi cuenta</button>
     </div>
   </div>
 </div>

@@ -162,9 +162,19 @@ var routes = map[string]routeSpec{
 	"POST /api/users/keys": {action: "user.keys_uploaded"},
 	"PUT /api/users/me":    {action: "user.updated"},
 
+	// Account reset (forgotten master password). The admin variant names its
+	// target through FieldPrefix context keys set by the handler.
+	"POST /api/auth/reset-account": {action: "account.reset"},
+	"POST /api/admin/users/reset":  {action: "account.reset_by_admin"},
+
 	"POST /api/devices":       {action: "device.register"},
 	"DELETE /api/devices/:id": {action: "device.revoke", params: map[string]string{"id": "device_id"}},
 }
+
+// FieldPrefix marks gin context keys the middleware copies into the event:
+// a handler that knows something the route cannot express (the target of an
+// admin action, say) does c.Set(audit.FieldPrefix+"target_email", email).
+const FieldPrefix = "audit."
 
 // Middleware records the routes above after they complete. Attach it to a
 // group AFTER the auth middleware so the user id is already in the context;
@@ -199,6 +209,11 @@ func Middleware(emails *EmailCache) gin.HandlerFunc {
 		for param, field := range spec.params {
 			if v := c.Param(param); v != "" {
 				fields[field] = v
+			}
+		}
+		for key, v := range c.Keys {
+			if strings.HasPrefix(key, FieldPrefix) {
+				fields[strings.TrimPrefix(key, FieldPrefix)] = v
 			}
 		}
 		Emit(spec.action, "server", fields)

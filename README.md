@@ -197,6 +197,19 @@ maspassword/
 | POST | `/api/teams/:teamId/members` | Anadir miembro |
 | POST | `/api/users/keys` | Subir par de claves RSA |
 | POST | `/api/audit` | Registrar evento de auditoria observado por el cliente |
+| POST | `/api/auth/reset-account` | Resetear la propia cuenta (contrasena maestra olvidada, sin clave de recuperacion) |
+| POST | `/api/admin/users/reset` | Resetear la cuenta de otra persona (solo `ADMIN_EMAILS`) |
+
+### Reset de cuenta (contrasena maestra olvidada)
+
+El servidor no guarda nada con lo que descifrar una boveda, asi que quien pierde la contrasena maestra y la clave de recuperacion no puede recuperar sus datos personales. El reset deja la cuenta como recien creada:
+
+- Se eliminan las bovedas propias que nadie mas puede abrir (items, historial y enlaces incluidos).
+- Se borran las vault keys del usuario (iban cifradas con la clave publica antigua), sus passkeys y se revocan sus dispositivos.
+- Se vacian las credenciales SRP, el par de claves y el blob de recuperacion. Se conservan los equipos, la pertenencia a ellos y el nombre.
+- Las bovedas de equipo siguen en el servidor. La proxima vez que un admin del equipo abra Sesamo, su cliente detecta al miembro sin vault key y se la vuelve a compartir cifrada con la nueva clave publica (el mismo flujo que para un miembro nuevo).
+
+Dos entradas: la propia persona, desde la pantalla de desbloqueo tras iniciar sesion con SSO ("¿Has olvidado tu contrasena maestra?", confirmando su email), o un administrador desde Ajustes globales indicando el email. Los device tokens no pueden ejecutar el reset. El usuario reseteado y los admins de sus equipos reciben un correo, y el evento queda en la auditoria como `account.reset` o `account.reset_by_admin` con el email del objetivo.
 
 ---
 

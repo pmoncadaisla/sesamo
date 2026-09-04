@@ -141,3 +141,27 @@ func (m *Mailer) SendAdminsPromoted(ctx context.Context, to, team, actor, member
 	}
 	return m.Send(ctx, to, subject, html, text)
 }
+
+// SendAccountReset tells a user their account was reset (by themselves when
+// actor is "", otherwise by the named admin).
+func (m *Mailer) SendAccountReset(ctx context.Context, to, actor string) error {
+	base := ""
+	if m != nil {
+		base = m.appBaseURL
+	}
+	subject, html, text, err := RenderAccountReset(actor, base)
+	if err != nil {
+		return err
+	}
+	return m.Send(ctx, to, subject, html, text)
+}
+
+// SendAdminsAccountReset warns a team admin that a member reset their account
+// and will be re-shared the team vaults on the admin's next visit.
+func (m *Mailer) SendAdminsAccountReset(ctx context.Context, to, team, member, actor string) error {
+	subject, html, text, err := RenderAccountResetAdmins(team, member, actor)
+	if err != nil {
+		return err
+	}
+	return m.Send(ctx, to, subject, html, text)
+}

@@ -2499,3 +2499,13 @@ html[data-auth="unknown"] .auth-loading { display: flex; }
   justify-content: center;
   gap: 8px;
 }
+
+/* Account reset (forgotten master password): consequences list in the modal,
+   helper text under labels, and the admin "reset someone" inline form. */
+.form-hint { font-size: 13px; color: var(--text3); margin: 4px 0 10px; }
+.reset-consequences { margin: 8px 0 12px 18px; padding: 0; font-size: 14px; }
+.reset-consequences li { margin-bottom: 6px; }
+.inline-form { display: flex; gap: 8px; align-items: stretch; }
+.inline-form input { flex: 1; min-width: 0; }
+.inline-form .btn { flex: 0 0 auto; }
+.modal-separator { border: none; border-top: 1px solid var(--border); margin: 20px 0 16px; }

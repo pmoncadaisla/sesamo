@@ -1122,6 +1122,68 @@ async function onboardingAddItem() {
   document.getElementById('btn-add-item').click();
 }
 
+// --- Account reset (forgotten master password, no recovery key) ---
+// Under zero-knowledge the server cannot give the data back: the reset wipes
+// the personal vaults and the keypair and drops the account back to the
+// first-time setup screen. Team vaults survive server-side; a team admin's
+// client re-shares them to the new public key via processPendingVaultKeys.
+function openResetAccountModal() {
+  document.getElementById('reset-confirm-email').value = '';
+  openModal('modal-reset-account');
+}
+
+async function resetOwnAccount() {
+  const typed = document.getElementById('reset-confirm-email').value.trim();
+  const email = iapSession?.email || '';
+  if (!typed) return toast(t('toast.fillAllFields'), true);
+  if (typed.toLowerCase() !== email.toLowerCase()) return toast(t('toast.resetEmailMismatch'), true);
+
+  const btn = document.getElementById('btn-confirm-reset-account');
+  btn.disabled = true;
+  btn.innerHTML = '<div class="spinner"></div>';
+  try {
+    await api('POST', '/api/auth/reset-account', { confirm_email: typed });
+    // Nothing derived from the old master password is valid any more.
+    encKey = null;
+    privateKey = null;
+    vaultKeyCache = {};
+    lockContext = null;
+    await clearSessionKey();
+    iapSession.encryption_setup = false;
+    iapSession.encrypted_private_key = '';
+    iapSession.srp_salt = '';
+    closeModal('modal-reset-account');
+    toast(t('toast.resetDone'));
+    showAuthScreen('iap-setup');
+    document.getElementById('iap-setup-email').textContent = iapSession.email;
+  } catch (e) {
+    toast(t('toast.resetFailed', { error: e.message }), true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = t('reset.submit');
+  }
+}
+
+// Admin-only: reset somebody else's account from the global settings modal.
+async function adminResetAccount() {
+  const input = document.getElementById('admin-reset-email');
+  const email = input.value.trim();
+  if (!email) return toast(t('toast.fillAllFields'), true);
+  if (!confirm(t('settings.resetUser.confirm', { email }))) return;
+
+  const btn = document.getElementById('btn-admin-reset-account');
+  btn.disabled = true;
+  try {
+    const res = await api('POST', '/api/admin/users/reset', { email });
+    toast(t('toast.adminResetDone', { email: res.email, vaults: res.vaults_deleted }));
+    input.value = '';
+  } catch (e) {
+    toast(t('toast.resetFailed', { error: e.message }), true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // --- Recovery Key ---
 let recoveryKeyContinueCallback = null;
 
@@ -3408,6 +3470,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('btn-global-settings').addEventListener('click', openGlobalSettings);
   document.getElementById('btn-save-global-settings').addEventListener('click', saveGlobalSettings);
   document.getElementById('btn-cancel-global-settings').addEventListener('click', () => closeModal('modal-global-settings'));
+  document.getElementById('btn-admin-reset-account').addEventListener('click', adminResetAccount);
 
   renderVersion();
   // Sync the theme button label (translated) with the already-applied theme.
@@ -3837,6 +3900,15 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // IAP buttons
   document.getElementById('btn-iap-unlock').addEventListener('click', iapUnlock);
+  document.getElementById('btn-iap-forgot').addEventListener('click', openResetAccountModal);
+  document.getElementById('btn-cancel-reset-account').addEventListener('click', () => closeModal('modal-reset-account'));
+  document.getElementById('btn-confirm-reset-account').addEventListener('click', resetOwnAccount);
+  document.getElementById('reset-confirm-email').addEventListener('keydown', e => { if (e.key === 'Enter') resetOwnAccount(); });
+  document.getElementById('btn-reset-use-recovery').addEventListener('click', () => {
+    closeModal('modal-reset-account');
+    showAuthScreen('recover');
+    document.getElementById('recover-email').value = iapSession?.email || '';
+  });
   document.getElementById('btn-iap-setup').addEventListener('click', iapSetup);
   document.getElementById('iap-unlock-password').addEventListener('keydown', e => { if (e.key === 'Enter') iapUnlock(); });
   document.getElementById('iap-setup-confirm').addEventListener('keydown', e => { if (e.key === 'Enter') iapSetup(); });

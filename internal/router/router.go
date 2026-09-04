@@ -25,6 +25,7 @@ func Setup(
 	deviceHandler *handler.DeviceHandler,
 	ssoHandler *handler.SSOHandler,
 	passkeyHandler *handler.PasskeyHandler,
+	accountResetHandler *handler.AccountResetHandler,
 	deviceRepo repository.DeviceTokenRepository,
 	jwtSecret string,
 	corsOrigins string,
@@ -114,6 +115,9 @@ func Setup(
 		// Auth session (for IAP flow)
 		api.GET("/auth/session", authHandler.GetSession)
 		api.POST("/auth/setup-encryption", authHandler.SetupEncryption)
+		// Forgotten master password: wipe own account back to "not set up"
+		// (personal vaults are lost; team vaults get re-shared by an admin).
+		api.POST("/auth/reset-account", accountResetHandler.ResetOwn)
 
 		// Login passkeys (management; registration is attestation-free
 		// because it happens over an authenticated session)
@@ -169,6 +173,7 @@ func Setup(
 		{
 			admin.GET("/settings", settingsHandler.GetSettings)
 			admin.PUT("/settings", settingsHandler.UpdateSettings)
+			admin.POST("/users/reset", accountResetHandler.ResetByAdmin)
 		}
 	}
 
