@@ -162,10 +162,12 @@ var routes = map[string]routeSpec{
 	"POST /api/users/keys": {action: "user.keys_uploaded"},
 	"PUT /api/users/me":    {action: "user.updated"},
 
-	// Account reset (forgotten master password). The admin variant names its
-	// target through FieldPrefix context keys set by the handler.
-	"POST /api/auth/reset-account": {action: "account.reset"},
-	"POST /api/admin/users/reset":  {action: "account.reset_by_admin"},
+	// Account reset (forgotten master password). Handlers name the target
+	// through FieldPrefix context keys; the link confirmation is public, so
+	// its handler also sets the user id.
+	"POST /api/auth/reset-account":                {action: "account.reset"},
+	"POST /api/admin/users/:userId/reset-request": {action: "account.reset_requested", params: map[string]string{"userId": "target_user_id"}},
+	"POST /auth/reset/:token/confirm":             {action: "account.reset_confirmed"},
 
 	"POST /api/devices":       {action: "device.register"},
 	"DELETE /api/devices/:id": {action: "device.revoke", params: map[string]string{"id": "device_id"}},

@@ -252,7 +252,7 @@ func TestRenderAccountReset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(html, "por <strong>Root Admin</strong>") || !strings.Contains(text, "por Root Admin") {
+	if !strings.Contains(html, "a petici&oacute;n de <strong>Root Admin</strong>") || !strings.Contains(text, "a petición de Root Admin") {
 		t.Errorf("admin actor missing from email: %q", text)
 	}
 	if strings.Contains(html, "href=") {
@@ -271,16 +271,34 @@ func TestRenderAccountResetAdmins(t *testing.T) {
 	if !strings.Contains(html, "<strong>Ana</strong>") || !strings.Contains(html, "<strong>Infra</strong>") {
 		t.Errorf("html missing member/team: %s", html)
 	}
-	if strings.Contains(html, "reset realizado por") || strings.Contains(text, "reset realizado por") {
+	if strings.Contains(html, "reset solicitado por") || strings.Contains(text, "reset solicitado por") {
 		t.Error("self-service reset must not name an actor")
 	}
 	_, html, _, _ = RenderAccountResetAdmins("Infra", "Ana", "Root Admin")
-	if !strings.Contains(html, "reset realizado por Root Admin") {
+	if !strings.Contains(html, "reset solicitado por Root Admin") {
 		t.Error("admin reset must name the actor")
 	}
 	// Escaping: names come from users.
 	_, html, _, _ = RenderAccountResetAdmins("<b>x</b>", "Ana", "")
 	if strings.Contains(html, "<b>x</b>") {
 		t.Error("team name must be HTML-escaped")
+	}
+}
+
+func TestRenderResetRequest(t *testing.T) {
+	subject, html, text, err := RenderResetRequest("Root Admin", "https://app.test/app#/reset/tok", 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if subject != "Confirma el reset de tu cuenta de Sésamo" {
+		t.Errorf("subject = %q", subject)
+	}
+	for _, want := range []string{"<strong>Root Admin</strong>", "https://app.test/app#/reset/tok", "24 horas", "Resetear mi cuenta", "no confirmes"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("html missing %q", want)
+		}
+	}
+	if !strings.Contains(text, "https://app.test/app#/reset/tok") || !strings.Contains(text, "24 horas") {
+		t.Errorf("text missing link or expiry: %q", text)
 	}
 }

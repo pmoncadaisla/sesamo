@@ -14,6 +14,7 @@ import { initOnboarding, onboardingStepDone, shouldShowWelcome } from '/onboardi
 import { qrSvg } from '/qr.js';
 import { saveSessionKey, loadSessionKey, touchSessionKey, clearSessionKey } from '/keystore.js';
 import { buildKdbx, buildCsv, buildJson, itemsToKdbxEntries } from '/export.js';
+import { initAdmin, enterAdmin, exitAdmin, isAdminMode, renderResetLinkScreen } from '/admin.js';
 
 // --- Item types (1Password-style) ---
 // Labels are resolved lazily through t() so they follow the active locale.
@@ -187,6 +188,14 @@ async function handleRoute() {
     showAuthScreen('recover');
     return;
   }
+  // Admin-requested reset: the account owner confirms from the emailed link,
+  // logged in or not (the token is the authorization).
+  const resetLink = hash.match(/^\/reset\/([A-Za-z0-9_-]+)$/);
+  if (resetLink) {
+    showAuthScreen('reset-link');
+    await renderResetLinkScreen(document.getElementById('reset-link-body'), resetLink[1], { api, t, esc, icon, toast });
+    return;
+  }
 
   // Not logged in — save route for after login
   if (!token) {
@@ -208,6 +217,22 @@ async function handleRoute() {
   if (!vaults.length && !teams.length) {
     await Promise.all([loadVaults(), loadTeams()]);
     renderSidebar();
+  }
+
+  // Admin panel: its own sidebar and a full-width pane inside the app shell.
+  const adminMatch = hash.match(/^\/admin(?:\/([a-z]+))?$/);
+  if (adminMatch) {
+    showMainApp();
+    await enterAdmin(adminMatch[1] || 'appearance');
+    return;
+  }
+  if (isAdminMode()) {
+    exitAdmin();
+    // Leaving the panel with nothing selected: land on the first vault.
+    if (hash === '/' && vaults.length) {
+      await selectVault(vaults[0].id);
+      return;
+    }
   }
 
   // Parse route
@@ -670,10 +695,28 @@ function rememberDefaultSkin(value) {
   } catch {}
 }
 
-// --- Global settings (admin-only panel) ---
+// --- Admin panel entry (admin-only sidebar button) ---
+// setHash() suppresses handleRoute for programmatic changes, so entering and
+// leaving the panel navigate explicitly (deep links still go through handleRoute).
+function openAdmin(page = 'appearance') {
+  setHash('/admin/' + page);
+  showMainApp();
+  return enterAdmin(page);
+}
+
+async function leaveAdmin() {
+  exitAdmin();
+  if (vaults.length) {
+    await selectVault(vaults[0].id);
+  } else {
+    setHash('/');
+    showMainApp();
+  }
+}
+
 let adminUIToken = null; // token the admin-button visibility was resolved for
 
-// Shows the "Global Settings" sidebar button only when the session is an
+// Shows the "Admin panel" sidebar button only when the session is an
 // admin (ADMIN_EMAILS server-side). Resolved once per token.
 async function refreshAdminUI() {
   const btn = document.getElementById('btn-global-settings');
@@ -691,35 +734,6 @@ async function refreshAdminUI() {
     }
   } catch {}
   btn.style.display = isAdmin ? '' : 'none';
-}
-
-async function openGlobalSettings() {
-  const sel = document.getElementById('global-default-theme');
-  // Prefill from the cached default, then refresh from the server.
-  sel.value = localStorage.getItem('mp-skin-default') === 'light' ? 'light' : 'orange';
-  openModal('modal-global-settings');
-  try {
-    const s = await api('GET', '/api/admin/settings');
-    sel.value = s?.default_theme === 'light' ? 'light' : 'orange';
-  } catch (e) {
-    toast(e.message, true);
-  }
-}
-
-async function saveGlobalSettings() {
-  const sel = document.getElementById('global-default-theme');
-  const btn = document.getElementById('btn-save-global-settings');
-  btn.disabled = true;
-  try {
-    const saved = await api('PUT', '/api/admin/settings', { default_theme: sel.value });
-    rememberDefaultSkin(saved?.default_theme);
-    toast(t('toast.saved'));
-    closeModal('modal-global-settings');
-  } catch (e) {
-    toast(e.message, true);
-  } finally {
-    btn.disabled = false;
-  }
 }
 
 // --- Password generator popover ---
@@ -1161,26 +1175,6 @@ async function resetOwnAccount() {
   } finally {
     btn.disabled = false;
     btn.textContent = t('reset.submit');
-  }
-}
-
-// Admin-only: reset somebody else's account from the global settings modal.
-async function adminResetAccount() {
-  const input = document.getElementById('admin-reset-email');
-  const email = input.value.trim();
-  if (!email) return toast(t('toast.fillAllFields'), true);
-  if (!confirm(t('settings.resetUser.confirm', { email }))) return;
-
-  const btn = document.getElementById('btn-admin-reset-account');
-  btn.disabled = true;
-  try {
-    const res = await api('POST', '/api/admin/users/reset', { email });
-    toast(t('toast.adminResetDone', { email: res.email, vaults: res.vaults_deleted }));
-    input.value = '';
-  } catch (e) {
-    toast(t('toast.resetFailed', { error: e.message }), true);
-  } finally {
-    btn.disabled = false;
   }
 }
 
@@ -3467,10 +3461,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // Global settings (admin-only; the button is unhidden by refreshAdminUI)
-  document.getElementById('btn-global-settings').addEventListener('click', openGlobalSettings);
-  document.getElementById('btn-save-global-settings').addEventListener('click', saveGlobalSettings);
-  document.getElementById('btn-cancel-global-settings').addEventListener('click', () => closeModal('modal-global-settings'));
-  document.getElementById('btn-admin-reset-account').addEventListener('click', adminResetAccount);
+  document.getElementById('btn-global-settings').addEventListener('click', () => openAdmin('appearance'));
+  initAdmin({ api, t, esc, icon, toast, getLocale, formatRelative, rememberDefaultSkin, openPage: openAdmin, leave: leaveAdmin, openModal, closeModal, openMobileSidebar, closeMobileSidebar });
 
   renderVersion();
   // Sync the theme button label (translated) with the already-applied theme.

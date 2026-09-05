@@ -26,6 +26,7 @@ func Setup(
 	ssoHandler *handler.SSOHandler,
 	passkeyHandler *handler.PasskeyHandler,
 	accountResetHandler *handler.AccountResetHandler,
+	adminHandler *handler.AdminHandler,
 	deviceRepo repository.DeviceTokenRepository,
 	jwtSecret string,
 	corsOrigins string,
@@ -88,6 +89,9 @@ func Setup(
 		auth.GET("/recovery/:email", authHandler.GetRecoveryData)
 		auth.POST("/recover/challenge", authHandler.RecoverChallenge)
 		auth.POST("/recover", authHandler.Recover)
+		// Admin-requested account reset: the user confirms from the mailed link.
+		auth.GET("/reset/:token", accountResetHandler.GetResetRequest)
+		auth.POST("/reset/:token/confirm", accountResetHandler.ConfirmReset)
 
 		// One-time share links (PUBLIC: recipients have no account).
 		auth.POST("/share-links/:id/redeem", shareLinkHandler.Redeem)
@@ -173,7 +177,9 @@ func Setup(
 		{
 			admin.GET("/settings", settingsHandler.GetSettings)
 			admin.PUT("/settings", settingsHandler.UpdateSettings)
-			admin.POST("/users/reset", accountResetHandler.ResetByAdmin)
+			admin.GET("/users", adminHandler.ListUsers)
+			admin.POST("/users/:userId/reset-request", accountResetHandler.RequestReset)
+			admin.GET("/analytics", adminHandler.Analytics)
 		}
 	}
 
@@ -195,6 +201,7 @@ func Setup(
 	})
 	r.StaticFile("/styles.css", "web/styles.css")
 	r.StaticFile("/app.js", "web/app.js")
+	r.StaticFile("/admin.js", "web/admin.js")
 	r.StaticFile("/crypto.js", "web/crypto.js")
 	r.StaticFile("/srp.js", "web/srp.js")
 	r.StaticFile("/blake2b.js", "web/blake2b.js")

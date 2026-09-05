@@ -207,23 +207,26 @@ func TestMiddlewareCopiesPrefixedContextFields(t *testing.T) {
 		r := gin.New()
 		r.Use(func(c *gin.Context) { c.Set(middleware.UserIDKey, uid) })
 		r.Use(Middleware(nil))
-		r.POST("/api/admin/users/reset", func(c *gin.Context) {
+		r.POST("/api/admin/users/:userId/reset-request", func(c *gin.Context) {
 			c.Set(FieldPrefix+"target_email", "ana@example.com")
 			c.Set("not_an_audit_key", "ignored")
 			c.JSON(200, gin.H{})
 		})
-		req := httptest.NewRequest(http.MethodPost, "/api/admin/users/reset", nil)
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/users/"+uuid.New().String()+"/reset-request", nil)
 		r.ServeHTTP(httptest.NewRecorder(), req)
 	})
 	if len(events) != 1 {
 		t.Fatalf("expected 1 event, got %d", len(events))
 	}
 	ev := events[0]
-	if ev["action"] != "account.reset_by_admin" {
+	if ev["action"] != "account.reset_requested" {
 		t.Fatalf("action = %v", ev["action"])
 	}
 	if ev["target_email"] != "ana@example.com" {
 		t.Fatalf("target_email = %v, want the handler-set field", ev["target_email"])
+	}
+	if ev["target_user_id"] == nil || ev["target_user_id"] == "" {
+		t.Fatalf("target_user_id must come from the route param")
 	}
 	if _, present := ev["not_an_audit_key"]; present {
 		t.Fatal("only audit.-prefixed keys may leak into events")

@@ -165,3 +165,13 @@ func (m *Mailer) SendAdminsAccountReset(ctx context.Context, to, team, member, a
 	}
 	return m.Send(ctx, to, subject, html, text)
 }
+
+// SendResetRequest emails the one-time confirmation link of an admin-initiated
+// account reset.
+func (m *Mailer) SendResetRequest(ctx context.Context, to, actor, link string, hours int) error {
+	subject, html, text, err := RenderResetRequest(actor, link, hours)
+	if err != nil {
+		return err
+	}
+	return m.Send(ctx, to, subject, html, text)
+}

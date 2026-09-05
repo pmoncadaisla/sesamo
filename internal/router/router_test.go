@@ -51,6 +51,7 @@ func setupTestRouter(t *testing.T) *gin.Engine {
 		ssoHandler,
 		passkeyHandler,
 		handler.NewAccountResetHandler(nil, nil),
+		handler.NewAdminHandler(nil, nil),
 		nil, // deviceRepo (middleware only runs on /api)
 		"router-test-secret",
 		"*",

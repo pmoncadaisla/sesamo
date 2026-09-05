@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/golang-migrate/migrate/v4"
 	migratepg "github.com/golang-migrate/migrate/v4/database/postgres"
@@ -11,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	_ "github.com/lib/pq"
+	"github.com/masorange/maspassword/internal/models"
 )
 
 // Integration test against a real Postgres (DATABASE_URL); skipped otherwise.
@@ -37,7 +39,7 @@ func resetTestDB(t *testing.T) *sqlx.DB {
 	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
 		t.Fatalf("migrating: %v", err)
 	}
-	for _, tbl := range []string{"share_links", "vault_teams", "vault_keys", "item_history", "items", "vaults", "team_members", "teams", "user_passkeys", "device_tokens", "users"} {
+	for _, tbl := range []string{"account_reset_requests", "share_links", "vault_teams", "vault_keys", "item_history", "items", "vaults", "team_members", "teams", "user_passkeys", "device_tokens", "users"} {
 		db.MustExec("DELETE FROM " + tbl)
 	}
 	return db
@@ -197,5 +199,112 @@ func TestResetAccount_Integration(t *testing.T) {
 	// Unknown user.
 	if _, err := NewAccountResetRepository(db).ResetAccount(ctx, uuid.New()); err != ErrUserNotFound {
 		t.Errorf("unknown user err = %v, want ErrUserNotFound", err)
+	}
+}
+
+func TestAdminRepo_Integration(t *testing.T) {
+	db := resetTestDB(t)
+	defer db.Close()
+	ctx := context.Background()
+	repo := NewAdminRepository(db)
+
+	ana := insertUser(t, db, "ana@example.com")
+	bob := insertUser(t, db, "bob@example.com")
+	var ghost uuid.UUID
+	if err := db.QueryRow(`INSERT INTO users (email) VALUES ('ghost@example.com') RETURNING id`).Scan(&ghost); err != nil {
+		t.Fatal(err)
+	}
+	var team uuid.UUID
+	if err := db.QueryRow(`INSERT INTO teams (name, owner_id) VALUES ('infra', $1) RETURNING id`, ana).Scan(&team); err != nil {
+		t.Fatal(err)
+	}
+	db.MustExec(`INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'admin'), ($1, $3, 'member')`, team, ana, bob)
+	insertVault(t, db, ana, nil, ana)
+	insertVault(t, db, ana, &team, ana, bob)
+	db.MustExec(`INSERT INTO user_passkeys (user_id, credential_id, public_key) VALUES ($1, 'cred-ana', 'spki')`, ana)
+	db.MustExec(`INSERT INTO device_tokens (user_id, token_hash) VALUES ($1, 'h1')`, ana)
+	db.MustExec(`UPDATE items SET updated_by = $1`, ana)
+
+	// --- ListUsers ---
+	users, err := repo.ListUsers(ctx)
+	if err != nil {
+		t.Fatalf("ListUsers: %v", err)
+	}
+	if len(users) != 3 {
+		t.Fatalf("got %d users, want 3", len(users))
+	}
+	byEmail := map[string]AdminUserRow{}
+	for _, u := range users {
+		byEmail[u.Email] = u
+	}
+	a := byEmail["ana@example.com"]
+	if !a.EncryptionSetup || a.TeamCount != 1 || a.VaultCount != 2 || a.PasskeyCount != 1 || a.DeviceCount != 1 || a.LastActivityAt == nil || a.PendingResetAt != nil {
+		t.Errorf("ana row = %+v", a)
+	}
+	if g := byEmail["ghost@example.com"]; g.EncryptionSetup || g.VaultCount != 0 {
+		t.Errorf("ghost row = %+v", g)
+	}
+
+	// --- Reset requests: create, supersede, lookup, burn ---
+	first := &models.AccountResetRequest{UserID: bob, RequestedBy: &ana, TokenHash: "hash-1", ExpiresAt: time.Now().Add(time.Hour)}
+	if err := repo.CreateResetRequest(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	second := &models.AccountResetRequest{UserID: bob, RequestedBy: &ana, TokenHash: "hash-2", ExpiresAt: time.Now().Add(time.Hour)}
+	if err := repo.CreateResetRequest(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.GetResetRequestByHash(ctx, "hash-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CancelledAt == nil || got.Open(time.Now()) {
+		t.Error("first request must be cancelled by the second")
+	}
+	got, err = repo.GetResetRequestByHash(ctx, "hash-2")
+	if err != nil || !got.Open(time.Now()) || *got.RequestedBy != ana {
+		t.Fatalf("second request = %+v, err %v", got, err)
+	}
+	users, _ = repo.ListUsers(ctx)
+	for _, u := range users {
+		if u.Email == "bob@example.com" && u.PendingResetAt == nil {
+			t.Error("bob must show a pending reset")
+		}
+	}
+	if err := repo.MarkResetRequestUsed(ctx, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.MarkResetRequestUsed(ctx, second.ID); err != ErrResetRequestNotFound {
+		t.Errorf("second use err = %v, want ErrResetRequestNotFound", err)
+	}
+	if _, err := repo.GetResetRequestByHash(ctx, "nope"); err != ErrResetRequestNotFound {
+		t.Errorf("unknown hash err = %v", err)
+	}
+
+	// --- Analytics ---
+	snap, err := repo.Analytics(ctx)
+	if err != nil {
+		t.Fatalf("Analytics: %v", err)
+	}
+	if snap.UsersTotal != 3 || snap.UsersSetUp != 2 || snap.UsersActive30d != 1 || snap.VaultsPersonal != 1 || snap.VaultsTeam != 1 ||
+		snap.ItemsTotal != 2 || snap.TeamsTotal != 1 || snap.PasskeysTotal != 1 || snap.DevicesActive != 1 {
+		t.Errorf("snapshot = %+v", *snap)
+	}
+	if len(snap.SignupsByMonth) != 12 || len(snap.ItemsByMonth) != 12 {
+		t.Fatalf("month series must have 12 buckets, got %d/%d", len(snap.SignupsByMonth), len(snap.ItemsByMonth))
+	}
+	if last := snap.SignupsByMonth[11]; last.Count != 3 {
+		t.Errorf("current month signups = %d, want 3", last.Count)
+	}
+	if snap.SignupsByMonth[0].Count != 0 {
+		t.Error("older months must be zero-filled")
+	}
+}
+
+func TestFillMonths(t *testing.T) {
+	now := time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)
+	got := fillMonths([]MonthCount{{Month: time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), Count: 5}}, now, 3)
+	if len(got) != 3 || got[0].Month.Month() != time.July || got[2].Count != 5 || got[1].Count != 0 {
+		t.Fatalf("fillMonths = %+v", got)
 	}
 }

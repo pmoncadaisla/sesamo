@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/masorange/maspassword/internal/audit"
 	"github.com/masorange/maspassword/internal/middleware"
 	"github.com/masorange/maspassword/internal/repository"
@@ -13,9 +14,9 @@ import (
 	"github.com/masorange/maspassword/pkg/dto"
 )
 
-// AccountResetHandler serves the two ways out of a forgotten master password:
-// the user resets their own account from an SSO/IAP session, or an
-// administrator resets someone else's.
+// AccountResetHandler serves the ways out of a forgotten master password. In
+// every one of them the account owner executes the reset: from their own
+// session, or from a one-time link an administrator mailed them.
 type AccountResetHandler struct {
 	svc      service.AccountResetService
 	userRepo repository.UserRepository
@@ -60,22 +61,45 @@ func (h *AccountResetHandler) ResetOwn(c *gin.Context) {
 	c.JSON(http.StatusOK, toResetResponse(res))
 }
 
-// ResetByAdmin handles POST /api/admin/users/reset (behind AdminOnly).
-func (h *AccountResetHandler) ResetByAdmin(c *gin.Context) {
-	var req dto.AdminResetAccountRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "VALIDATION_ERROR", "message": err.Error()}})
+// RequestReset handles POST /api/admin/users/:userId/reset-request (behind
+// AdminOnly): mails the user a confirmation link. Nothing is deleted here.
+func (h *AccountResetHandler) RequestReset(c *gin.Context) {
+	targetID, err := uuid.Parse(c.Param("userId"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_ID", "message": "invalid user id"}})
 		return
 	}
-	// Name the target in the audit event even when the reset fails.
-	c.Set(audit.FieldPrefix+"target_email", strings.ToLower(strings.TrimSpace(req.Email)))
-
-	res, err := h.svc.ResetByAdmin(c.Request.Context(), middleware.GetUserID(c), req.Email)
+	info, err := h.svc.RequestReset(c.Request.Context(), middleware.GetUserID(c), targetID)
 	if err != nil {
 		writeResetError(c, err)
 		return
 	}
-	c.Set(audit.FieldPrefix+"target_user_id", res.TargetID.String())
+	c.Set(audit.FieldPrefix+"target_email", info.Email)
+	c.JSON(http.StatusOK, dto.ResetRequestResponse{Email: info.Email, RequestedBy: info.RequestedBy, ExpiresAt: info.ExpiresAt})
+}
+
+// GetResetRequest handles GET /auth/reset/:token (public): describes the link
+// so the confirmation page can say whose account it resets and who asked.
+func (h *AccountResetHandler) GetResetRequest(c *gin.Context) {
+	info, err := h.svc.GetResetRequest(c.Request.Context(), c.Param("token"))
+	if err != nil {
+		writeResetError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, dto.ResetRequestResponse{Email: info.Email, RequestedBy: info.RequestedBy, ExpiresAt: info.ExpiresAt})
+}
+
+// ConfirmReset handles POST /auth/reset/:token/confirm (public): the user
+// executes the reset an admin requested. The token is the authorization.
+func (h *AccountResetHandler) ConfirmReset(c *gin.Context) {
+	res, err := h.svc.ConfirmReset(c.Request.Context(), c.Param("token"))
+	if err != nil {
+		writeResetError(c, err)
+		return
+	}
+	// Public route: name the actor for the audit trail ourselves.
+	c.Set(middleware.UserIDKey, res.TargetID)
+	c.Set(audit.FieldPrefix+"target_email", res.TargetEmail)
 	c.JSON(http.StatusOK, toResetResponse(res))
 }
 
@@ -85,6 +109,8 @@ func writeResetError(c *gin.Context, err error) {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "NOT_FOUND", "message": "user not found"}})
 	case errors.Is(err, service.ErrResetNothingToReset):
 		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": "NOT_SET_UP", "message": "account has no encryption set up"}})
+	case errors.Is(err, service.ErrResetRequestInvalid):
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "RESET_LINK_INVALID", "message": "reset link is invalid or expired"}})
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "INTERNAL_ERROR", "message": "internal error"}})
 	}

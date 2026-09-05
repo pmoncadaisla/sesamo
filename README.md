@@ -198,7 +198,19 @@ maspassword/
 | POST | `/api/users/keys` | Subir par de claves RSA |
 | POST | `/api/audit` | Registrar evento de auditoria observado por el cliente |
 | POST | `/api/auth/reset-account` | Resetear la propia cuenta (contrasena maestra olvidada, sin clave de recuperacion) |
-| POST | `/api/admin/users/reset` | Resetear la cuenta de otra persona (solo `ADMIN_EMAILS`) |
+| GET | `/api/admin/users` | Directorio de usuarios del admin panel (solo `ADMIN_EMAILS`) |
+| POST | `/api/admin/users/:userId/reset-request` | Enviar a una persona el enlace de reset de su cuenta (solo `ADMIN_EMAILS`) |
+| GET | `/api/admin/analytics` | Recuentos de uso del admin panel (solo `ADMIN_EMAILS`) |
+| GET | `/auth/reset/:token` | Publico: describe un enlace de reset (a quien resetea y quien lo pidio) |
+| POST | `/auth/reset/:token/confirm` | Publico: la persona ejecuta el reset que un admin le envio por correo |
+
+### Admin panel
+
+Quien figure en `ADMIN_EMAILS` ve el boton "Admin panel" al pie del menu. Es un modo de la propia app: el menu lateral cambia a las paginas del panel con un boton para volver, y el contenido ocupa las dos columnas de la derecha. Paginas:
+
+- **Apariencia**: tema por defecto de la instancia.
+- **Usuarios**: directorio de cuentas (cifrado configurado, equipos, bovedas, passkeys y dispositivos, alta y ultima actividad) y el envio del enlace de reset a quien lo necesite.
+- **Analiticas**: recuentos de filas (usuarios, activos en 30 dias, elementos, bovedas, equipos, passkeys, dispositivos, enlaces) y altas y elementos creados por mes. El servidor no puede leer contenido, asi que no hay nada mas que contar.
 
 ### Reset de cuenta (contrasena maestra olvidada)
 
@@ -209,7 +221,12 @@ El servidor no guarda nada con lo que descifrar una boveda, asi que quien pierde
 - Se vacian las credenciales SRP, el par de claves y el blob de recuperacion. Se conservan los equipos, la pertenencia a ellos y el nombre.
 - Las bovedas de equipo siguen en el servidor. La proxima vez que un admin del equipo abra Sesamo, su cliente detecta al miembro sin vault key y se la vuelve a compartir cifrada con la nueva clave publica (el mismo flujo que para un miembro nuevo).
 
-Dos entradas: la propia persona, desde la pantalla de desbloqueo tras iniciar sesion con SSO ("¿Has olvidado tu contrasena maestra?", confirmando su email), o un administrador desde Ajustes globales indicando el email. Los device tokens no pueden ejecutar el reset. El usuario reseteado y los admins de sus equipos reciben un correo, y el evento queda en la auditoria como `account.reset` o `account.reset_by_admin` con el email del objetivo.
+Dos entradas, y en ambas es la propia persona quien ejecuta el reset:
+
+- Desde su sesion SSO, en la pantalla de desbloqueo ("¿Has olvidado tu contrasena maestra?"), confirmando su email. Los device tokens no pueden ejecutar el reset.
+- Desde el enlace que un administrador le envia por correo desde Usuarios en el admin panel. El enlace es de un solo uso y caduca a las 24 horas; solo se guarda su hash (`account_reset_requests`), enviar otro invalida el anterior y nada cambia hasta que la persona lo abre en `/app#/reset/<token>`, teclea su email y confirma.
+
+El usuario reseteado y los admins de sus equipos reciben un correo. En la auditoria quedan `account.reset` (autoservicio), `account.reset_requested` (el admin envia el enlace) y `account.reset_confirmed` (la persona lo ejecuta), siempre con el email del objetivo.
 
 ---
 

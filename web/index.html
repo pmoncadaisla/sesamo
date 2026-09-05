@@ -188,6 +188,15 @@
     </div>
   </div>
 
+  <!-- AUTH: Admin-requested reset, confirmed by the user from the emailed link -->
+  <div id="screen-reset-link" class="screen auth-screen">
+    <div class="auth-container">
+      <div class="auth-mark" data-icon="unlock" data-icon-size="26"></div>
+      <h2 data-i18n="resetLink.title">Reset de cuenta</h2>
+      <div id="reset-link-body"></div>
+    </div>
+  </div>
+
   <!-- AUTH: Lock screen (vault auto-locked after inactivity) -->
   <div id="screen-lock" class="screen auth-screen">
     <div class="auth-container">
@@ -226,6 +235,30 @@
       <div class="sidebar-header">
         <span class="brand-mark" data-icon="sesamo" data-icon-size="15"></span>
         <h1 class="sidebar-logo" data-i18n="app.name">Sésamo</h1>
+      </div>
+      <!-- Admin panel navigation (replaces the vault/team nav in admin mode) -->
+      <div id="admin-sidebar" class="admin-sidebar">
+        <button class="sidebar-item admin-back" id="btn-admin-back">
+          <span class="sidebar-item-icon">&larr;</span>
+          <span class="sidebar-item-name" data-i18n="admin.back">Volver a la app</span>
+        </button>
+        <div class="sidebar-section">
+          <div class="sidebar-section-title" data-i18n="admin.title">Admin panel</div>
+          <div id="admin-nav">
+            <button class="sidebar-item" data-admin-page="appearance">
+              <span class="sidebar-item-icon" data-icon="sun"></span>
+              <span class="sidebar-item-name" data-i18n="admin.page.appearance">Apariencia</span>
+            </button>
+            <button class="sidebar-item" data-admin-page="users">
+              <span class="sidebar-item-icon" data-icon="users"></span>
+              <span class="sidebar-item-name" data-i18n="admin.page.users">Usuarios</span>
+            </button>
+            <button class="sidebar-item" data-admin-page="analytics">
+              <span class="sidebar-item-icon" data-icon="history"></span>
+              <span class="sidebar-item-name" data-i18n="admin.page.analytics">Analíticas</span>
+            </button>
+          </div>
+        </div>
       </div>
       <div class="sidebar-global-search">
         <input type="text" id="global-search-input" class="search-input" placeholder="Buscar en todas las cajas fuertes…" data-i18n-placeholder="search.global.placeholder" autocomplete="off" spellcheck="false">
@@ -271,7 +304,7 @@
       </div>
       <div class="sidebar-footer">
         <button class="sidebar-logout-btn" id="btn-theme">Modo oscuro</button>
-        <button class="sidebar-logout-btn" id="btn-global-settings" style="display:none;"><span data-icon="gear" data-icon-size="15"></span> <span data-i18n="settings.global">Ajustes globales</span></button>
+        <button class="sidebar-logout-btn" id="btn-global-settings" style="display:none;"><span data-icon="gear" data-icon-size="15"></span> <span data-i18n="admin.title">Admin panel</span></button>
         <button class="sidebar-logout-btn" id="btn-lock"><span data-icon="lock" data-icon-size="15"></span> <span data-i18n="sidebar.lockVault">Bloquear caja fuerte</span></button>
         <button class="sidebar-logout-btn" id="btn-logout" data-i18n="sidebar.logout">Cerrar sesión</button>
         <div class="sidebar-footer-meta">
@@ -352,7 +385,56 @@
       </div>
     </div>
 
+    <!-- ADMIN PANEL (admin mode: spans the item-list + detail columns) -->
+    <section id="admin-panel" class="admin-panel" style="display:none;">
+      <header class="admin-header">
+        <button class="mobile-menu-btn" id="btn-admin-menu">&#9776;</button>
+        <h2 id="admin-page-title">Admin panel</h2>
+      </header>
+
+      <div class="admin-page" data-admin-page="appearance">
+        <div class="admin-card">
+          <h3 data-i18n="admin.appearance.theme">Tema por defecto</h3>
+          <p class="form-hint" data-i18n="admin.appearance.hint">El tema que ve quien aún no ha elegido uno. Cada persona puede cambiarlo desde el pie del menú.</p>
+          <div class="inline-form">
+            <select id="admin-default-theme" class="select">
+              <option value="light">Light</option>
+              <option value="orange">Orange</option>
+            </select>
+            <button class="btn btn-primary" id="btn-admin-save-theme" data-i18n="actions.save">Guardar</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="admin-page" data-admin-page="users" style="display:none;">
+        <div class="admin-toolbar">
+          <input type="text" id="admin-users-search" class="search-input" placeholder="Buscar por email o nombre…" data-i18n-placeholder="admin.users.search" autocomplete="off">
+          <span id="admin-users-count" class="admin-muted"></span>
+          <button class="btn btn-secondary btn-small" id="btn-admin-users-refresh" data-i18n="actions.refresh">Actualizar</button>
+        </div>
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead><tr>
+              <th data-i18n="admin.users.col.user">Usuario</th>
+              <th class="num" data-i18n="admin.users.col.teams">Equipos</th>
+              <th class="num" data-i18n="admin.users.col.vaults">Cajas fuertes</th>
+              <th class="num" data-i18n="admin.users.col.passkeysDevices">Passkeys / disp.</th>
+              <th data-i18n="admin.users.col.since">Alta · actividad</th>
+              <th></th>
+            </tr></thead>
+            <tbody id="admin-users-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="admin-page" data-admin-page="analytics" style="display:none;">
+        <div id="admin-analytics"></div>
+      </div>
+    </section>
+
   </div>
+
+
 
 </div>
 
@@ -841,29 +923,20 @@
   </div>
 </div>
 
-<!-- MODAL: Global settings (admins only) -->
-<div class="modal-overlay" id="modal-global-settings">
+<!-- MODAL: Admin sends a reset link to a user -->
+<div class="modal-overlay" id="modal-admin-reset">
   <div class="modal">
-    <h3><span data-icon="gear" data-icon-size="17"></span> <span data-i18n="settings.global">Ajustes globales</span></h3>
-    <div class="form-group">
-      <label data-i18n="settings.defaultTheme">Tema por defecto</label>
-      <select id="global-default-theme" class="select">
-        <option value="light">Light</option>
-        <option value="orange">Orange</option>
-      </select>
-    </div>
+    <h3><span data-icon="mail" data-icon-size="17"></span> <span data-i18n="admin.reset.title">Enviar enlace de reset</span></h3>
+    <p><span data-i18n="admin.reset.intro">Se enviará un correo a</span> <strong id="admin-reset-target"></strong> <span data-i18n="admin.reset.intro2">con un enlace de un solo uso, válido 24 horas. Nada cambia hasta que esa persona lo abra y confirme: es ella quien ejecuta el reset y quien pierde sus cajas fuertes personales.</span></p>
+    <ul class="reset-consequences">
+      <li data-i18n="admin.reset.lossPersonal">Sus cajas fuertes personales se eliminarán para siempre.</li>
+      <li data-i18n="admin.reset.keepShared">Las cajas fuertes de equipo se conservan y se le volverán a compartir.</li>
+      <li data-i18n="admin.reset.devices">Sus passkeys y dispositivos dejarán de funcionar.</li>
+    </ul>
+    <p class="form-hint" id="admin-reset-pending-note" style="display:none;" data-i18n="admin.reset.pendingNote">Ya hay un enlace pendiente. Enviar otro invalida el anterior.</p>
     <div class="modal-actions">
-      <button class="btn btn-secondary" id="btn-cancel-global-settings" data-i18n="actions.cancel">Cancelar</button>
-      <button class="btn btn-primary" id="btn-save-global-settings" data-i18n="actions.save">Guardar</button>
-    </div>
-    <hr class="modal-separator">
-    <div class="form-group">
-      <label data-i18n="settings.resetUser">Resetear la cuenta de una persona</label>
-      <p class="form-hint" data-i18n="settings.resetUser.hint">Para quien ha olvidado su contraseña maestra y no tiene la clave de recuperación. Pierde sus cajas fuertes personales; las de equipo se le vuelven a compartir.</p>
-      <div class="inline-form">
-        <input type="email" id="admin-reset-email" placeholder="Email de la persona" data-i18n-placeholder="settings.resetUser.placeholder" autocomplete="off">
-        <button class="btn btn-danger" id="btn-admin-reset-account" data-i18n="settings.resetUser.submit">Resetear cuenta</button>
-      </div>
+      <button class="btn btn-secondary" id="btn-admin-reset-cancel" data-i18n="actions.cancel">Cancelar</button>
+      <button class="btn btn-danger" id="btn-admin-reset-send" data-i18n="admin.reset.send">Enviar enlace</button>
     </div>
   </div>
 </div>
