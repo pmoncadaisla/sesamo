@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/masorange/maspassword/internal/iap"
 	"github.com/masorange/maspassword/internal/models"
+	"github.com/masorange/maspassword/internal/policy"
 	"github.com/masorange/maspassword/internal/repository"
 )
 
@@ -440,5 +441,38 @@ func TestDualAuth_IAPCreatesUser(t *testing.T) {
 	// Verify user was created
 	if _, ok := repo.users["newuser@example.com"]; !ok {
 		t.Error("expected user to be created in repo")
+	}
+}
+
+func TestDualAuth_InvitationOnly(t *testing.T) {
+	key, kid := makeIAPTestKey(t)
+	srv := serveTestJWKS(t, key, kid)
+	audience := "/projects/123/apps/test"
+	validator := iap.NewValidator(audience, srv.URL)
+	repo := newMockUserRepo()
+
+	r := gin.New()
+	r.Use(DualAuthWithPolicy("jwt-secret", validator, repo, policy.Fixed(true)))
+	r.GET("/test", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	call := func(email string) int {
+		tok := makeIAPToken(t, key, kid, audience, email, "sub-"+email, time.Now().Add(time.Hour))
+		req := httptest.NewRequest(http.MethodGet, "/test", nil)
+		req.Header.Set("X-Goog-IAP-JWT-Assertion", tok)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w.Code
+	}
+
+	if code := call("stranger@example.com"); code != http.StatusForbidden {
+		t.Fatalf("uninvited IAP user = %d, want 403", code)
+	}
+	if _, err := repo.GetByEmail(context.Background(), "stranger@example.com"); err == nil {
+		t.Fatal("no account may be created for an uninvited email")
+	}
+
+	_ = repo.Create(context.Background(), &models.User{Email: "invited@example.com"})
+	if code := call("invited@example.com"); code != http.StatusOK {
+		t.Fatalf("invited IAP user = %d, want 200", code)
 	}
 }

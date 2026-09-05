@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/masorange/maspassword/internal/models"
 	"github.com/masorange/maspassword/internal/oidc"
+	"github.com/masorange/maspassword/internal/policy"
 	"github.com/masorange/maspassword/internal/repository"
 )
 
@@ -551,8 +552,8 @@ func TestSSO_ExtensionRedirectRejectsForeignURLs(t *testing.T) {
 		"https://evil.example/steal",
 		"http://" + strings.Repeat("a", 32) + ".chromiumapp.org/sso", // http, not https
 		"https://" + strings.Repeat("a", 32) + ".chromiumapp.org.evil.example/",
-		"https://" + strings.Repeat("A", 32) + ".chromiumapp.org/",  // uppercase not in a-p
-		"https://" + strings.Repeat("a", 31) + ".chromiumapp.org/",  // wrong length
+		"https://" + strings.Repeat("A", 32) + ".chromiumapp.org/",      // uppercase not in a-p
+		"https://" + strings.Repeat("a", 31) + ".chromiumapp.org/",      // wrong length
 		"https://" + strings.Repeat("a", 32) + ".chromiumapp.org/x?y=1", // query not allowed
 	} {
 		req := httptest.NewRequest(http.MethodGet,
@@ -562,5 +563,36 @@ func TestSSO_ExtensionRedirectRejectsForeignURLs(t *testing.T) {
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("ext_redirect %q: expected 400, got %d", bad, w.Code)
 		}
+	}
+}
+
+func TestSSO_CallbackInvitationOnly(t *testing.T) {
+	env := newSSOTestEnv(t, nil)
+	env.handler.SetPolicy(policy.Fixed(true))
+
+	// Unknown email: turned away, no account created.
+	stateParam, state := env.startFlow(t)
+	env.setClaims(validClaims(state.Nonce))
+	req := httptest.NewRequest(http.MethodGet, "/auth/sso/google/callback?code=code-1&state="+url.QueryEscape(stateParam), nil)
+	w := httptest.NewRecorder()
+	env.router.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "invitation-only") {
+		t.Fatalf("uninvited sign-in = %d (%s), want 403 invitation-only page", w.Code, w.Body.String())
+	}
+	if _, err := env.userRepo.GetByEmail(context.Background(), "ana.perez@example.com"); err == nil {
+		t.Fatal("no account may be created for an uninvited email")
+	}
+
+	// Invited (placeholder row exists): signs in normally.
+	if _, _, err := env.userRepo.FindOrCreateByEmail(context.Background(), "ana.perez@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	stateParam, state = env.startFlow(t)
+	env.setClaims(validClaims(state.Nonce))
+	req = httptest.NewRequest(http.MethodGet, "/auth/sso/google/callback?code=code-2&state="+url.QueryEscape(stateParam), nil)
+	w = httptest.NewRecorder()
+	env.router.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "/app#sso=") {
+		t.Fatalf("invited sign-in = %d, want 200 with session hand-off", w.Code)
 	}
 }

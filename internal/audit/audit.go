@@ -165,6 +165,7 @@ var routes = map[string]routeSpec{
 	// Account reset (forgotten master password). Handlers name the target
 	// through FieldPrefix context keys; the link confirmation is public, so
 	// its handler also sets the user id.
+	"POST /api/admin/users/invite":                {action: "user.invited"},
 	"POST /api/auth/reset-account":                {action: "account.reset"},
 	"POST /api/admin/users/:userId/reset-request": {action: "account.reset_requested", params: map[string]string{"userId": "target_user_id"}},
 	"POST /auth/reset/:token/confirm":             {action: "account.reset_confirmed"},

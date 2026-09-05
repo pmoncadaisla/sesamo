@@ -409,7 +409,7 @@ async function signup() {
       document.getElementById('login-email').value = email;
     });
   } catch (e) {
-    toast(e.message, true);
+    toast(e.status === 403 ? t('toast.inviteRequired') : e.message, true);
   } finally {
     btn.disabled = false;
     btn.textContent = t('auth.signup.title');
@@ -698,6 +698,15 @@ function rememberDefaultSkin(value) {
 // --- Admin panel entry (admin-only sidebar button) ---
 // setHash() suppresses handleRoute for programmatic changes, so entering and
 // leaving the panel navigate explicitly (deep links still go through handleRoute).
+// Patch the cached /auth/mode answer (mp-auth-mode) so the login screen paints
+// the right hints on the next load without waiting for the network.
+function rememberAuthMode(patch) {
+  try {
+    const m = JSON.parse(localStorage.getItem('mp-auth-mode') || '{}');
+    localStorage.setItem('mp-auth-mode', JSON.stringify({ ...m, ...patch }));
+  } catch {}
+}
+
 function openAdmin(page = 'appearance') {
   setHash('/admin/' + page);
   showMainApp();
@@ -842,13 +851,13 @@ async function detectAuthMode() {
     appVersion = data.version || '';
     renderVersion();
     rememberDefaultSkin(data.default_theme);
-    renderSSOLogin(data.sso_providers || [], data.signup_enabled !== false, data.password_login !== false, data.passkey_login === true);
+    renderSSOLogin(data.sso_providers || [], data.signup_enabled !== false, data.password_login !== false, data.passkey_login === true, data.require_invitation === true);
     return data.iap_enabled === true;
   } catch {
     // Server unreachable and nothing cached decided the login options yet:
     // fall back to the email form rather than leaving the spinner forever.
     if (document.documentElement.dataset.auth === 'unknown') {
-      renderSSOLogin([], true, true, false);
+      renderSSOLogin([], true, true, false, false);
     }
     return false;
   }
@@ -861,7 +870,9 @@ async function detectAuthMode() {
 // login attempts against other people's emails. The recovery link stays
 // visible so an SSO user who forgot their master password can still recover
 // their data with the recovery key.
-function renderSSOLogin(providers, signupEnabled, passwordLogin, passkeyLogin) {
+function renderSSOLogin(providers, signupEnabled, passwordLogin, passkeyLogin, requireInvitation = false) {
+  const inviteHint = document.getElementById('invite-only-hint');
+  if (inviteHint) inviteHint.style.display = requireInvitation ? '' : 'none';
   const wrap = document.getElementById('sso-login');
   if (wrap && providers.length) {
     const btns = document.getElementById('sso-buttons');
@@ -917,6 +928,7 @@ function renderSSOLogin(providers, signupEnabled, passwordLogin, passkeyLogin) {
       signup: !!signupEnabled,
       passwordLogin: !!passwordLogin,
       passkeyLogin: !!passkeyLogin,
+      requireInvitation: !!requireInvitation,
     }));
   } catch {}
 }
@@ -3462,7 +3474,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Global settings (admin-only; the button is unhidden by refreshAdminUI)
   document.getElementById('btn-global-settings').addEventListener('click', () => openAdmin('appearance'));
-  initAdmin({ api, t, esc, icon, toast, getLocale, formatRelative, rememberDefaultSkin, openPage: openAdmin, leave: leaveAdmin, openModal, closeModal, openMobileSidebar, closeMobileSidebar });
+  initAdmin({ api, t, esc, icon, toast, getLocale, formatRelative, rememberDefaultSkin, rememberAuthMode, openPage: openAdmin, leave: leaveAdmin, openModal, closeModal, openMobileSidebar, closeMobileSidebar });
 
   renderVersion();
   // Sync the theme button label (translated) with the already-applied theme.

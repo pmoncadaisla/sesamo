@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/masorange/maspassword/internal/iap"
 	"github.com/masorange/maspassword/internal/names"
+	"github.com/masorange/maspassword/internal/policy"
 	"github.com/masorange/maspassword/internal/repository"
 )
 
@@ -95,7 +96,14 @@ func GetAuthMethod(c *gin.Context) string {
 // If the IAP header is present and the validator is non-nil, it validates the IAP
 // token, finds or creates the user, and sets user_id + auth_method="iap".
 // Otherwise, it falls back to the standard Bearer JWT flow.
+// DualAuth is DualAuthWithPolicy with open registration (nil policy).
 func DualAuth(jwtSecret string, iapValidator *iap.Validator, userRepo repository.UserRepository) gin.HandlerFunc {
+	return DualAuthWithPolicy(jwtSecret, iapValidator, userRepo, nil)
+}
+
+// DualAuthWithPolicy accepts IAP assertions (creating the account on first
+// sight unless the policy is invitation-only) and falls back to bearer JWTs.
+func DualAuthWithPolicy(jwtSecret string, iapValidator *iap.Validator, userRepo repository.UserRepository, pol *policy.Policy) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		iapToken := c.GetHeader("X-Goog-IAP-JWT-Assertion")
 		if iapToken != "" && iapValidator != nil {
@@ -105,6 +113,17 @@ func DualAuth(jwtSecret string, iapValidator *iap.Validator, userRepo repository
 					"error": gin.H{"code": "UNAUTHORIZED", "message": "invalid IAP token"},
 				})
 				return
+			}
+
+			// Invitation-only: unknown emails are turned away instead of
+			// getting an account (see policy.RequireInvitation).
+			if pol.RequireInvitation(c.Request.Context()) {
+				if _, err := userRepo.GetByEmail(c.Request.Context(), claims.Email); err != nil {
+					c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+						"error": gin.H{"code": "INVITATION_REQUIRED", "message": "this instance is invitation-only; ask an administrator to invite you"},
+					})
+					return
+				}
 			}
 
 			// Find or create user by email

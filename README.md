@@ -199,6 +199,7 @@ maspassword/
 | POST | `/api/audit` | Registrar evento de auditoria observado por el cliente |
 | POST | `/api/auth/reset-account` | Resetear la propia cuenta (contrasena maestra olvidada, sin clave de recuperacion) |
 | GET | `/api/admin/users` | Directorio de usuarios del admin panel (solo `ADMIN_EMAILS`) |
+| POST | `/api/admin/users/invite` | Invitar a alguien: crea la cuenta vacia y le envia un correo (solo `ADMIN_EMAILS`) |
 | POST | `/api/admin/users/:userId/reset-request` | Enviar a una persona el enlace de reset de su cuenta (solo `ADMIN_EMAILS`) |
 | GET | `/api/admin/analytics` | Recuentos de uso del admin panel (solo `ADMIN_EMAILS`) |
 | GET | `/auth/reset/:token` | Publico: describe un enlace de reset (a quien resetea y quien lo pidio) |
@@ -209,7 +210,8 @@ maspassword/
 Quien figure en `ADMIN_EMAILS` ve el boton "Admin panel" al pie del menu. Es un modo de la propia app: el menu lateral cambia a las paginas del panel con un boton para volver, y el contenido ocupa las dos columnas de la derecha. Paginas:
 
 - **Apariencia**: tema por defecto de la instancia.
-- **Usuarios**: directorio de cuentas (cifrado configurado, equipos, bovedas, passkeys y dispositivos, alta y ultima actividad) y el envio del enlace de reset a quien lo necesite.
+- **Acceso**: el interruptor "Solo por invitacion" (`require_invitation` en `app_settings`, tambien expuesto en `/auth/mode`). Activado, nadie consigue cuenta con solo iniciar sesion: el callback SSO, las cabeceras IAP y el signup SRP rechazan los emails que no existan ya (403 `INVITATION_REQUIRED`; el SSO muestra una pagina de error). Una cuenta solo nace por invitacion de un admin o porque alguien la anade a un equipo. Desactivado (el valor por defecto), cualquier persona que pase el SSO entra y se le crea la cuenta.
+- **Usuarios**: directorio de cuentas (cifrado configurado, equipos, bovedas, passkeys y dispositivos, alta y ultima actividad), el formulario para invitar a alguien (crea la cuenta vacia y le manda un correo; el evento de auditoria es `user.invited`) y el envio del enlace de reset a quien lo necesite.
 - **Analiticas**: recuentos de filas (usuarios, activos en 30 dias, elementos, bovedas, equipos, passkeys, dispositivos, enlaces) y altas y elementos creados por mes. El servidor no puede leer contenido, asi que no hay nada mas que contar.
 
 ### Reset de cuenta (contrasena maestra olvidada)

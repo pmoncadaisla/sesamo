@@ -13,6 +13,11 @@ import (
 // default UI theme ("light" or "orange").
 const SettingKeyDefaultTheme = "default_theme"
 
+// SettingKeyRequireInvitation is the app_settings key ("true"/"false") that
+// turns the instance invitation-only: unknown emails cannot create an
+// account by signing in; they must be invited first.
+const SettingKeyRequireInvitation = "require_invitation"
+
 // SettingsRepository stores instance-wide key/value settings (app_settings).
 type SettingsRepository interface {
 	// Get returns the value for key, or "" (no error) when the key is absent.

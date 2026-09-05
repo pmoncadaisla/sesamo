@@ -253,3 +253,26 @@ func RenderResetRequest(actor, link string, hours int) (subject, html, text stri
 		actor, hours), link, "Resetear mi cuenta")
 	return subject, html, text, nil
 }
+
+var invitationBody = template.Must(template.New("invitation").Parse(
+	`<p>Hola,</p>
+<p><strong>{{.Actor}}</strong> te ha invitado a S&eacute;samo, el gestor de contrase&ntilde;as de MasOrange. Ya puedes entrar con tu cuenta corporativa: la primera vez crear&aacute;s una <strong>contrase&ntilde;a maestra</strong> que solo t&uacute; conoces y recibir&aacute;s una <strong>clave de recuperaci&oacute;n</strong>. Gu&aacute;rdala bien: sin ella y sin tu contrase&ntilde;a maestra nadie, ni siquiera nosotros, puede descifrar tus datos.</p>
+<p>Si no esperabas esta invitaci&oacute;n, puedes ignorar este correo.</p>`))
+
+// RenderInvitation builds the email an admin sends when inviting someone to
+// the instance. baseURL, when non-empty, adds a button linking to the app.
+func RenderInvitation(actor, baseURL string) (subject, html, text string, err error) {
+	subject = fmt.Sprintf("%s te ha invitado a Sésamo", actor)
+	body, err := renderBody(invitationBody, map[string]string{"Actor": actor})
+	if err != nil {
+		return "", "", "", err
+	}
+	html, err = renderCard(cardData{Title: subject, Body: body, ButtonURL: baseURL, ButtonLabel: "Entrar en Sésamo"})
+	if err != nil {
+		return "", "", "", err
+	}
+	text = renderTextCard(fmt.Sprintf(
+		"Hola,\n\n%s te ha invitado a Sésamo, el gestor de contraseñas de MasOrange. Ya puedes entrar con tu cuenta corporativa: la primera vez crearás una contraseña maestra que solo tú conoces y recibirás una clave de recuperación. Guárdala bien: sin ella y sin tu contraseña maestra nadie, ni siquiera nosotros, puede descifrar tus datos.\n\nSi no esperabas esta invitación, puedes ignorar este correo.\n",
+		actor), baseURL, "Entrar en Sésamo")
+	return subject, html, text, nil
+}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/masorange/maspassword/internal/policy"
 	"github.com/masorange/maspassword/pkg/dto"
 )
 
@@ -55,6 +56,8 @@ func (m *mockAuthService) GetRecoveryChallenge(_ context.Context, _ dto.RecoverC
 func (m *mockAuthService) Recover(_ context.Context, _ dto.RecoverRequest) error {
 	return nil
 }
+
+func (m *mockAuthService) SetPolicy(_ *policy.Policy) {}
 
 func TestSignup_Success(t *testing.T) {
 	mock := &mockAuthService{

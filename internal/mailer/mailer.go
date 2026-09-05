@@ -175,3 +175,16 @@ func (m *Mailer) SendResetRequest(ctx context.Context, to, actor, link string, h
 	}
 	return m.Send(ctx, to, subject, html, text)
 }
+
+// SendInvitation emails someone an admin just invited to the instance.
+func (m *Mailer) SendInvitation(ctx context.Context, to, actor string) error {
+	base := ""
+	if m != nil {
+		base = m.appBaseURL
+	}
+	subject, html, text, err := RenderInvitation(actor, base)
+	if err != nil {
+		return err
+	}
+	return m.Send(ctx, to, subject, html, text)
+}

@@ -62,6 +62,7 @@
         <div id="sso-buttons" class="sso-buttons"></div>
         <div class="auth-separator"><span data-i18n="auth.or">o</span></div>
       </div>
+      <p class="form-hint invite-only-hint" id="invite-only-hint" style="display:none" data-i18n="auth.inviteOnly">Acceso solo por invitación. Si no tienes cuenta, pide a un administrador que te invite.</p>
       <!-- Passkey login (WebAuthn + PRF): shown when the server and browser support it -->
       <button class="btn btn-secondary btn-passkey" id="btn-passkey-login" style="display:none">
         <span data-icon="key" data-icon-size="15"></span> <span data-i18n="passkeyAuth.login">Entrar con passkey</span>
@@ -249,6 +250,10 @@
               <span class="sidebar-item-icon" data-icon="sun"></span>
               <span class="sidebar-item-name" data-i18n="admin.page.appearance">Apariencia</span>
             </button>
+            <button class="sidebar-item" data-admin-page="access">
+              <span class="sidebar-item-icon" data-icon="lock"></span>
+              <span class="sidebar-item-name" data-i18n="admin.page.access">Acceso</span>
+            </button>
             <button class="sidebar-item" data-admin-page="users">
               <span class="sidebar-item-icon" data-icon="users"></span>
               <span class="sidebar-item-name" data-i18n="admin.page.users">Usuarios</span>
@@ -406,11 +411,31 @@
         </div>
       </div>
 
+      <div class="admin-page" data-admin-page="access" style="display:none;">
+        <div class="admin-card">
+          <h3 data-i18n="admin.access.title">Quién puede entrar</h3>
+          <label class="admin-switch">
+            <input type="checkbox" id="admin-require-invitation">
+            <span data-i18n="admin.access.requireInvitation">Solo por invitación</span>
+          </label>
+          <p class="form-hint" data-i18n="admin.access.hint">Activado, nadie consigue cuenta con solo iniciar sesión: el email tiene que existir antes, porque un administrador lo invitó desde Usuarios o porque alguien lo añadió a un equipo. Desactivado, cualquier persona que pase el SSO entra y se le crea la cuenta.</p>
+          <div class="inline-form">
+            <span class="admin-muted" id="admin-access-status"></span>
+            <button class="btn btn-primary" id="btn-admin-save-access" data-i18n="actions.save">Guardar</button>
+          </div>
+        </div>
+      </div>
+
       <div class="admin-page" data-admin-page="users" style="display:none;">
         <div class="admin-toolbar">
           <input type="text" id="admin-users-search" class="search-input" placeholder="Buscar por email o nombre…" data-i18n-placeholder="admin.users.search" autocomplete="off">
           <span id="admin-users-count" class="admin-muted"></span>
           <button class="btn btn-secondary btn-small" id="btn-admin-users-refresh" data-i18n="actions.refresh">Actualizar</button>
+        </div>
+        <div class="admin-invite">
+          <input type="email" id="admin-invite-email" class="search-input" placeholder="email@empresa.com" data-i18n-placeholder="admin.invite.placeholder" autocomplete="off">
+          <button class="btn btn-primary btn-small" id="btn-admin-invite" data-i18n="admin.invite.submit">Invitar a Sésamo</button>
+          <span class="form-hint" data-i18n="admin.invite.hint">Crea la cuenta vacía y le envía un correo. La persona crea su contraseña maestra al entrar.</span>
         </div>
         <div class="admin-table-wrap">
           <table class="admin-table">

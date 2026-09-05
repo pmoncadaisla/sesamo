@@ -21,12 +21,14 @@ import (
 
 	"github.com/masorange/maspassword/internal/models"
 	"github.com/masorange/maspassword/internal/names"
+	"github.com/masorange/maspassword/internal/policy"
 	"github.com/masorange/maspassword/internal/repository"
 	"github.com/masorange/maspassword/internal/srp"
 	"github.com/masorange/maspassword/pkg/dto"
 )
 
 var ErrInvalidCredentials = errors.New("invalid credentials")
+var ErrInvitationRequired = errors.New("invitation required")
 var ErrSessionNotFound = errors.New("session not found or expired")
 
 type AuthService interface {
@@ -38,6 +40,9 @@ type AuthService interface {
 	GetRecoveryData(ctx context.Context, email string) (*dto.RecoveryDataResponse, error)
 	GetRecoveryChallenge(ctx context.Context, req dto.RecoverChallengeRequest) (*dto.RecoverChallengeResponse, error)
 	Recover(ctx context.Context, req dto.RecoverRequest) error
+	// SetPolicy wires the runtime access policy: with invitation-only on,
+	// Signup only completes accounts that already exist (invited placeholders).
+	SetPolicy(p *policy.Policy)
 }
 
 type authService struct {
@@ -46,7 +51,10 @@ type authService struct {
 	srpStore      *srp.Store
 	recoveryStore *srp.Store
 	jwtSecret     []byte
+	policy        *policy.Policy
 }
+
+func (s *authService) SetPolicy(p *policy.Policy) { s.policy = p }
 
 func NewAuthService(
 	userRepo repository.UserRepository,
@@ -82,6 +90,12 @@ func (s *authService) Signup(ctx context.Context, req dto.SignupRequest) (*dto.S
 			}
 		}
 		return &dto.SignupResponse{ID: existing.ID.String(), Email: existing.Email}, nil
+	}
+
+	// Brand-new account: refused on invitation-only instances. The email in
+	// the request is anyone's guess, so this leaks nothing new.
+	if s.policy.RequireInvitation(ctx) {
+		return nil, ErrInvitationRequired
 	}
 
 	user := &models.User{

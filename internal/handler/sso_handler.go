@@ -16,6 +16,7 @@ import (
 	"github.com/masorange/maspassword/internal/mailer"
 	"github.com/masorange/maspassword/internal/names"
 	"github.com/masorange/maspassword/internal/oidc"
+	"github.com/masorange/maspassword/internal/policy"
 	"github.com/masorange/maspassword/internal/repository"
 	"github.com/masorange/maspassword/internal/service"
 )
@@ -35,6 +36,7 @@ type SSOHandler struct {
 	appBaseURL string
 	userRepo   repository.UserRepository
 	mail       *mailer.Mailer // may be nil/disabled; welcome emails become no-ops
+	policy     *policy.Policy // nil: open registration
 }
 
 func NewSSOHandler(registry *oidc.Registry, jwtSecret, appBaseURL string, userRepo repository.UserRepository, mail *mailer.Mailer) *SSOHandler {
@@ -45,6 +47,11 @@ func NewSSOHandler(registry *oidc.Registry, jwtSecret, appBaseURL string, userRe
 		userRepo:   userRepo,
 		mail:       mail,
 	}
+}
+
+// SetPolicy wires the runtime access policy (invitation-only switch).
+func (h *SSOHandler) SetPolicy(p *policy.Policy) {
+	h.policy = p
 }
 
 // sendWelcome emails a just-created account in the background. Login never
@@ -203,6 +210,16 @@ func (h *SSOHandler) Callback(c *gin.Context) {
 		log.Printf("sso %s: ID token rejected: %v", providerID, err)
 		h.errorPage(c, http.StatusUnauthorized, "Your identity could not be verified.")
 		return
+	}
+
+	// Invitation-only instances never mint an account at sign-in: the email
+	// must already exist (admin or team invitation) or the door stays shut.
+	if h.policy.RequireInvitation(c.Request.Context()) {
+		if _, err := h.userRepo.GetByEmail(c.Request.Context(), claims.Email); err != nil {
+			log.Printf("sso %s: %s is not invited (invitation-only)", providerID, claims.Email)
+			h.errorPage(c, http.StatusForbidden, "This Sésamo is invitation-only. Ask an administrator to invite "+claims.Email+".")
+			return
+		}
 	}
 
 	user, created, err := h.userRepo.FindOrCreateByEmail(c.Request.Context(), claims.Email)

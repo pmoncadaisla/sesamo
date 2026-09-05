@@ -5,8 +5,8 @@ import { ADMIN_PAGES, filterUsers, compactNumber, monthLabel, niceMax, columnCha
 const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const t = (k, vars = {}) => k + Object.entries(vars).map(([a, b]) => ` ${a}=${b}`).join('');
 
-test('ADMIN_PAGES lists the three pages in sidebar order', () => {
-  assert.deepEqual(ADMIN_PAGES, ['appearance', 'users', 'analytics']);
+test('ADMIN_PAGES lists the pages in sidebar order', () => {
+  assert.deepEqual(ADMIN_PAGES, ['appearance', 'access', 'users', 'analytics']);
 });
 
 test('filterUsers matches email or display name, case-insensitively', () => {

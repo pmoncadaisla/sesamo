@@ -302,3 +302,21 @@ func TestRenderResetRequest(t *testing.T) {
 		t.Errorf("text missing link or expiry: %q", text)
 	}
 }
+
+func TestRenderInvitation(t *testing.T) {
+	subject, html, text, err := RenderInvitation("Root Admin", "https://app.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if subject != "Root Admin te ha invitado a Sésamo" {
+		t.Errorf("subject = %q", subject)
+	}
+	for _, want := range []string{"<strong>Root Admin</strong>", "https://app.test", "Entrar en Sésamo", "clave de recuperaci&oacute;n"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("html missing %q", want)
+		}
+	}
+	if !strings.Contains(text, "Root Admin te ha invitado") || !strings.Contains(text, "https://app.test") {
+		t.Errorf("text = %q", text)
+	}
+}

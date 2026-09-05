@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/masorange/maspassword/internal/config"
 	"github.com/masorange/maspassword/internal/middleware"
+	"github.com/masorange/maspassword/internal/policy"
 	"github.com/masorange/maspassword/internal/service"
 	"github.com/masorange/maspassword/pkg/dto"
 )
@@ -21,6 +22,13 @@ type AuthHandler struct {
 
 func NewAuthHandler(authService service.AuthService) *AuthHandler {
 	return &AuthHandler{authService: authService}
+}
+
+// SetPolicy forwards the runtime access policy to the auth service (SRP signup).
+func (h *AuthHandler) SetPolicy(p *policy.Policy) {
+	if h.authService != nil {
+		h.authService.SetPolicy(p)
+	}
 }
 
 // SetAdminEmails configures the admin set used to flag sessions with is_admin.
@@ -64,6 +72,10 @@ func (h *AuthHandler) Signup(c *gin.Context) {
 	}
 
 	resp, err := h.authService.Signup(c.Request.Context(), req)
+	if errors.Is(err, service.ErrInvitationRequired) {
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "INVITATION_REQUIRED", "message": "this instance is invitation-only; ask an administrator to invite you"}})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": "SIGNUP_FAILED", "message": "signup failed"}})
 		return

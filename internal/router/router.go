@@ -49,6 +49,12 @@ func Setup(
 	authHandler.SetSignupEnabled(signupEnabled)
 	authHandler.SetPasswordLoginEnabled(passwordLoginEnabled)
 
+	// Runtime access policy (invitation-only switch from the admin panel),
+	// applied to every door an unknown email could walk through.
+	pol := settingsHandler.Policy()
+	ssoHandler.SetPolicy(pol)
+	authHandler.SetPolicy(pol)
+
 	// Audit events resolve the acting user's email through a memoizing cache
 	// so log lines are readable without joining on the users table.
 	auditEmails := audit.NewEmailCache(func(ctx context.Context, id uuid.UUID) (string, error) {
@@ -68,13 +74,14 @@ func Setup(
 		auth.POST("/login/step2", authHandler.LoginStep2)
 		auth.GET("/mode", func(c *gin.Context) {
 			c.JSON(http.StatusOK, gin.H{
-				"iap_enabled":    iapEnabled,
-				"sso_providers":  ssoHandler.ProviderList(),
-				"signup_enabled": signupEnabled,
-				"password_login": passwordLoginEnabled,
-				"passkey_login":  true,
-				"version":        version,
-				"default_theme":  settingsHandler.DefaultTheme(c.Request.Context()),
+				"iap_enabled":        iapEnabled,
+				"sso_providers":      ssoHandler.ProviderList(),
+				"signup_enabled":     signupEnabled,
+				"password_login":     passwordLoginEnabled,
+				"passkey_login":      true,
+				"version":            version,
+				"default_theme":      settingsHandler.DefaultTheme(c.Request.Context()),
+				"require_invitation": settingsHandler.RequireInvitation(c.Request.Context()),
 			})
 		})
 
@@ -101,7 +108,7 @@ func Setup(
 	// Choose auth middleware based on IAP config
 	var authMiddleware gin.HandlerFunc
 	if iapValidator != nil {
-		authMiddleware = middleware.DualAuth(jwtSecret, iapValidator, userRepo)
+		authMiddleware = middleware.DualAuthWithPolicy(jwtSecret, iapValidator, userRepo, pol)
 	} else {
 		authMiddleware = middleware.JWTAuth(jwtSecret)
 	}
@@ -178,6 +185,7 @@ func Setup(
 			admin.GET("/settings", settingsHandler.GetSettings)
 			admin.PUT("/settings", settingsHandler.UpdateSettings)
 			admin.GET("/users", adminHandler.ListUsers)
+			admin.POST("/users/invite", adminHandler.Invite)
 			admin.POST("/users/:userId/reset-request", accountResetHandler.RequestReset)
 			admin.GET("/analytics", adminHandler.Analytics)
 		}

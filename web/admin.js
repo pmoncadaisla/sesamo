@@ -3,6 +3,7 @@
 //
 // Pages:
 //   appearance  instance-wide default theme
+//   access      invitation-only switch
 //   users       directory of every account + "send reset link" per user
 //   analytics   usage counters the server can compute from row metadata
 //
@@ -10,7 +11,7 @@
 // routing) is injected through initAdmin(), so the formatting helpers below
 // stay testable under Node.
 
-export const ADMIN_PAGES = ['appearance', 'users', 'analytics'];
+export const ADMIN_PAGES = ['appearance', 'access', 'users', 'analytics'];
 
 let deps = null;
 let active = false;
@@ -29,6 +30,9 @@ export function initAdmin(d) {
   $('btn-admin-menu').addEventListener('click', () => deps.openMobileSidebar());
 
   $('btn-admin-save-theme').addEventListener('click', saveTheme);
+  $('btn-admin-save-access').addEventListener('click', saveAccess);
+  $('btn-admin-invite').addEventListener('click', inviteUser);
+  $('admin-invite-email').addEventListener('keydown', e => { if (e.key === 'Enter') inviteUser(); });
   $('admin-users-search').addEventListener('input', () => renderUsers());
   $('btn-admin-users-refresh').addEventListener('click', () => loadUsers(true));
   $('admin-users-body').addEventListener('click', (e) => {
@@ -62,6 +66,7 @@ export async function enterAdmin(page) {
   deps.closeMobileSidebar();
 
   if (page === 'appearance') await loadTheme();
+  if (page === 'access') await loadAccess();
   if (page === 'users') await loadUsers();
   if (page === 'analytics') await loadAnalytics();
 }
@@ -102,7 +107,59 @@ async function saveTheme() {
   }
 }
 
+// --- Access (invitation-only switch) -----------------------------------------
+
+function renderAccessStatus(on) {
+  document.getElementById('admin-access-status').textContent = deps.t(on ? 'admin.access.on' : 'admin.access.off');
+}
+
+async function loadAccess() {
+  const box = document.getElementById('admin-require-invitation');
+  try {
+    const s = await deps.api('GET', '/api/admin/settings');
+    box.checked = s?.require_invitation === true;
+    renderAccessStatus(box.checked);
+  } catch (e) {
+    deps.toast(e.message, true);
+  }
+}
+
+async function saveAccess() {
+  const box = document.getElementById('admin-require-invitation');
+  const btn = document.getElementById('btn-admin-save-access');
+  btn.disabled = true;
+  try {
+    const saved = await deps.api('PUT', '/api/admin/settings', { require_invitation: box.checked });
+    box.checked = saved?.require_invitation === true;
+    renderAccessStatus(box.checked);
+    deps.rememberAuthMode({ requireInvitation: box.checked });
+    deps.toast(deps.t('toast.saved'));
+  } catch (e) {
+    deps.toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // --- Users ------------------------------------------------------------------
+
+async function inviteUser() {
+  const input = document.getElementById('admin-invite-email');
+  const email = input.value.trim();
+  if (!email) return deps.toast(deps.t('toast.fillAllFields'), true);
+  const btn = document.getElementById('btn-admin-invite');
+  btn.disabled = true;
+  try {
+    const res = await deps.api('POST', '/api/admin/users/invite', { email });
+    deps.toast(deps.t('toast.invited', { email: res.email }));
+    input.value = '';
+    await loadUsers(true);
+  } catch (e) {
+    deps.toast(e.status === 409 ? deps.t('toast.inviteExists', { email }) : e.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
 
 async function loadUsers(force = false) {
   const body = document.getElementById('admin-users-body');

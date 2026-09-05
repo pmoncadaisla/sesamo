@@ -103,12 +103,15 @@ func TestGetSettings_DefaultsToOrange(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
 	}
-	var body map[string]string
+	var body map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatalf("invalid JSON: %v", err)
 	}
 	if body["default_theme"] != "orange" {
 		t.Errorf("default_theme = %q, want orange", body["default_theme"])
+	}
+	if body["require_invitation"] != false {
+		t.Errorf("require_invitation = %v, want false by default", body["require_invitation"])
 	}
 }
 
@@ -125,7 +128,7 @@ func TestUpdateSettings_UpsertsAndEchoes(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
 	}
-	var body map[string]string
+	var body map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatalf("invalid JSON: %v", err)
 	}
@@ -175,5 +178,60 @@ func TestUpdateSettings_RepoErrorIs500(t *testing.T) {
 
 	if w.Code != http.StatusInternalServerError {
 		t.Errorf("expected 500, got %d", w.Code)
+	}
+}
+
+func TestUpdateSettings_RequireInvitation(t *testing.T) {
+	repo := newFakeSettingsRepo()
+	r := settingsTestRouter(repo)
+
+	put := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, "/api/admin/settings", bytes.NewReader([]byte(body)))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+
+	w := put(`{"require_invitation":true}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var body map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &body)
+	if body["require_invitation"] != true || body["default_theme"] != "orange" {
+		t.Fatalf("response must echo the full settings, got %v", body)
+	}
+	if repo.values[repository.SettingKeyRequireInvitation] != "true" {
+		t.Fatalf("stored = %q, want true", repo.values[repository.SettingKeyRequireInvitation])
+	}
+
+	// Theme-only update leaves the switch alone.
+	w = put(`{"default_theme":"light"}`)
+	if w.Code != http.StatusOK || repo.values[repository.SettingKeyRequireInvitation] != "true" {
+		t.Fatalf("theme update must not touch require_invitation (%d, %q)", w.Code, repo.values[repository.SettingKeyRequireInvitation])
+	}
+
+	w = put(`{"require_invitation":false}`)
+	if w.Code != http.StatusOK || repo.values[repository.SettingKeyRequireInvitation] != "false" {
+		t.Fatalf("switch off failed (%d, %q)", w.Code, repo.values[repository.SettingKeyRequireInvitation])
+	}
+
+	if w = put(`{}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("empty body = %d, want 400", w.Code)
+	}
+
+	// GET reflects it, and the Policy accessor reads the same value.
+	repo.values[repository.SettingKeyRequireInvitation] = "true"
+	h := NewSettingsHandler(repo)
+	if !h.RequireInvitation(context.Background()) || !h.Policy().RequireInvitation(context.Background()) {
+		t.Fatal("RequireInvitation must read true from the repo")
+	}
+	repo.getErr = errors.New("db down")
+	if h.RequireInvitation(context.Background()) {
+		t.Fatal("a read error must fail open (false)")
+	}
+	if NewSettingsHandler(nil).Policy() != nil {
+		t.Fatal("nil repo must yield a nil (permissive) policy")
 	}
 }

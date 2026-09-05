@@ -123,7 +123,7 @@ func main() {
 	ssoHandler := handler.NewSSOHandler(ssoRegistry, cfg.JWTSecret, cfg.AppBaseURL, userRepo, mail)
 	passkeyHandler := handler.NewPasskeyHandler(repository.NewPasskeyRepository(db), cfg.JWTSecret, cfg.AppBaseURL)
 	accountResetHandler := handler.NewAccountResetHandler(accountResetService, userRepo)
-	adminHandler := handler.NewAdminHandler(adminRepo, cfg.AdminEmails)
+	adminHandler := handler.NewAdminHandler(adminRepo, userRepo, mail, cfg.AdminEmails)
 
 	if len(cfg.AdminEmails) > 0 {
 		log.Printf("Admin panel enabled for %d email(s)", len(cfg.AdminEmails))
