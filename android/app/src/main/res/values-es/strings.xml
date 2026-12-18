@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sésamo</string>
+
+    <string name="continue_with">Continuar con %1$s</string>
+    <string name="open_web">Abrir Sésamo en la web</string>
+    <string name="link_title">Iniciar sesión</string>
+    <string name="link_explainer">Gestor de contraseñas zero-knowledge. Inicia sesión con SSO o escanea el QR desde la web de Sésamo (Ajustes → Dispositivos → Vincular dispositivo).</string>
+    <string name="link_scan_button">Escanear código QR</string>
+    <string name="link_code_hint">Código de vinculación o token mpd_…</string>
+    <string name="link_server_hint">URL del servidor (https://opensesamo.com)</string>
+    <string name="link_password_hint">Contraseña maestra</string>
+    <string name="link_button">Verificar y vincular</string>
+    <string name="link_scan_prompt">Escanea el QR desde «Dispositivos»</string>
+    <string name="link_payload_ok">Código para %1$s — introduce tu contraseña maestra.</string>
+    <string name="link_token_needs_server">Token detectado — confirma la URL del servidor.</string>
+    <string name="link_code_invalid">El código o token no es válido.</string>
+    <string name="link_server_invalid">Introduce la URL del servidor, ej. https://opensesamo.com</string>
+    <string name="link_password_required">Introduce la contraseña maestra.</string>
+
+    <string name="unlock_title">Desbloquear</string>
+    <string name="unlock_account">%1$s\n%2$s</string>
+    <string name="unlock_password_hint">Contraseña maestra</string>
+    <string name="unlock_button">Desbloquear</string>
+    <string name="unlock_with_biometrics">Desbloquear con biometría</string>
+    <string name="use_master_password">Usar contraseña maestra</string>
+    <string name="bio_invalidated">La biometría cambió — introduce tu contraseña maestra.</string>
+    <string name="unlock_unlink">Desvincular este dispositivo…</string>
+
+    <string name="nav_items">Bóveda</string>
+    <string name="nav_vaults">Bóvedas</string>
+    <string name="nav_generator">Generador</string>
+    <string name="nav_security">Seguridad</string>
+    <string name="nav_settings">Ajustes</string>
+
+    <string name="cat_all">Todo</string>
+    <string name="cat_login">Logins</string>
+    <string name="cat_card">Tarjetas</string>
+    <string name="cat_note">Notas</string>
+    <string name="cat_identity">Identidad</string>
+
+    <string name="home_search_hint">Buscar elementos…</string>
+    <string name="home_empty">Todavía no hay elementos.</string>
+    <string name="items_label">elementos</string>
+    <string name="shared_label">compartida</string>
+    <string name="new_item">Nuevo elemento</string>
+    <string name="new_vault">Nueva bóveda personal</string>
+    <string name="vault_name_hint">Nombre de la bóveda</string>
+    <string name="create">Crear</string>
+    <string name="edit">Editar</string>
+    <string name="delete">Eliminar</string>
+    <string name="save">Guardar</string>
+    <string name="favorite">Favorito</string>
+    <string name="delete_confirm_title">¿Eliminar «%1$s»?</string>
+    <string name="edit_title_hint">Título</string>
+    <string name="edit_tags_hint">Etiquetas (separadas por coma)</string>
+    <string name="error_title_required">El título es obligatorio</string>
+
+    <string name="menu_refresh">Sincronizar ahora</string>
+    <string name="menu_biometric">Desbloquear con biometría</string>
+    <string name="menu_lock">Bloquear</string>
+    <string name="menu_unlink">Desvincular dispositivo</string>
+    <string name="set_autolock">Bloqueo automático</string>
+    <string name="set_autototp">Copiar código 2FA al autorrellenar</string>
+    <string name="set_autofill">Activar autorrelleno del sistema</string>
+    <string name="never">Nunca</string>
+    <string name="item_untitled">(sin título)</string>
+
+    <string name="gen_generate">Generar</string>
+    <string name="gen_passphrase">Modo frase clave</string>
+    <string name="gen_len_fmt">Longitud: %1$d</string>
+    <string name="gen_words_fmt">Palabras: %1$d</string>
+    <string name="gen_upper">Mayúsculas (A–Z)</string>
+    <string name="gen_lower">Minúsculas (a–z)</string>
+    <string name="gen_digits">Dígitos (0–9)</string>
+    <string name="gen_symbols">Símbolos (!@#…)</string>
+    <string name="str_0">Muy débil</string>
+    <string name="str_1">Débil</string>
+    <string name="str_2">Aceptable</string>
+    <string name="str_3">Fuerte</string>
+    <string name="str_4">Muy fuerte</string>
+
+    <string name="audit_summary_fmt">%1$d débiles · %2$d repetidas · %3$d sin 2FA</string>
+    <string name="audit_weak">Contraseñas débiles</string>
+    <string name="audit_reused">Contraseñas reutilizadas</string>
+    <string name="audit_no_totp">Sin verificación en dos pasos</string>
+
+    <string name="detail_vault">%1$s · %2$s</string>
+    <string name="field_username">Usuario</string>
+    <string name="field_password">Contraseña</string>
+    <string name="field_url">Sitio web</string>
+    <string name="field_totp">Código de un solo uso (TOTP)</string>
+    <string name="field_notes">Notas</string>
+    <string name="field_tags">Etiquetas</string>
+    <string name="field_custom">Campo personalizado</string>
+    <string name="field_attachments">Adjuntos</string>
+    <string name="card_holder">Titular</string>
+    <string name="card_number">Número de tarjeta</string>
+    <string name="card_brand">Red / banco</string>
+    <string name="card_exp">Caducidad (MM/AA)</string>
+    <string name="card_cvv">CVV</string>
+    <string name="card_pin">PIN</string>
+    <string name="id_fullname">Nombre completo</string>
+    <string name="id_email">Email</string>
+    <string name="id_phone">Teléfono</string>
+    <string name="id_company">Empresa</string>
+    <string name="id_address">Dirección</string>
+
+    <string name="copied">Copiado</string>
+    <string name="copied_sensitive">Copiado — se borra en 45 s</string>
+    <string name="reveal">Mostrar u ocultar</string>
+    <string name="copy">Copiar</string>
+    <string name="totp_remaining">%1$d s</string>
+    <string name="totp_invalid">Secreto TOTP no válido</string>
+    <string name="type_login">Inicio de sesión</string>
+    <string name="type_card">Tarjeta</string>
+    <string name="type_note">Nota</string>
+    <string name="type_identity">Identidad</string>
+
+    <string name="biometric_title">Desbloquear Sésamo</string>
+
+    <string name="unlink_title">¿Desvincular este dispositivo?</string>
+    <string name="unlink_message">Se eliminarán el token, la caché cifrada y la clave biométrica de este teléfono. Tus datos siguen en el servidor.</string>
+    <string name="unlink_confirm">Desvincular</string>
+
+    <string name="autofill_unlock_title">Desbloquear Sésamo</string>
+    <string name="autofill_search_title">Buscar en Sésamo…</string>
+    <string name="autofill_search_subtitle">Elegir inicio de sesión</string>
+    <string name="autofill_confirm_title">¿Rellenar «%1$s»?</string>
+    <string name="autofill_confirm_prompt">Confirma para rellenar</string>
+    <string name="autofill_fill_button">Rellenar «%1$s»</string>
+    <string name="autofill_pick_title">Elige un inicio de sesión</string>
+    <string name="autofill_pick_title_domain">Elige un inicio de sesión para %1$s</string>
+    <string name="autofill_save_locked">Desbloquea Sésamo primero para guardar contraseñas.</string>
+    <string name="autofill_save_empty">No hay contraseña que guardar.</string>
+
+    <string name="error_generic">Ha ocurrido un error.</string>
+    <string name="error_wrong_password">Contraseña maestra incorrecta.</string>
+    <string name="error_encryption_not_setup">Esta cuenta aún no tiene cifrado — entra primero en la web.</string>
+    <string name="error_token_rejected">El servidor rechazó este token (revocado o no válido).</string>
+    <string name="error_token_revoked">Este dispositivo fue revocado. Inicia sesión de nuevo.</string>
+</resources>

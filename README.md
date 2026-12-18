@@ -36,20 +36,23 @@ Los binarios se publican en [Releases](https://github.com/pmoncadaisla/maspasswo
 
 ### App de escritorio (macOS)
 
-1. Descarga `Sesamo-<version>-macos-universal.dmg` desde Releases. Es un binario universal (Apple Silicon + Intel).
-2. Abre el `.dmg` y arrastra Sesamo a Aplicaciones.
-3. El binario no va firmado con certificado de Apple Developer, asi que Gatekeeper lo bloquea la primera vez. Autorizalo con:
+App nativa SwiftUI (universal Apple Silicon + Intel) con acceso rápido en la barra de menús, Touch ID opcional, caché offline y extensión de autorrelleno (`SesamoAutoFill`). Ver [`macos/README.md`](macos/README.md).
 
-   ```bash
-   xattr -cr /Applications/Sesamo.app
-   ```
-
-   (o clic derecho > Abrir, solo la primera vez)
-4. Al arrancar pide la URL de tu servidor (p.ej. `https://vault.example.com`) y la recuerda para los siguientes arranques.
+1. Descarga `Sesamo-<version>-macos-universal.dmg` desde Releases.
+2. Abre el `.dmg` y arrastra `Sesamo.app` a Aplicaciones.
+3. El binario no va firmado con certificado de Apple Developer, así que Gatekeeper lo bloquea la primera vez: `xattr -cr /Applications/Sesamo.app`.
+4. Inicia sesión con SSO o vincula con el código QR desde `https://opensesamo.com` (u otro servidor propio).
 
 Cada release incluye `SHA256SUMS.txt` para verificar la descarga: `shasum -a 256 -c SHA256SUMS.txt --ignore-missing`.
 
-### Extension de Chrome
+### Apps móviles (iOS y Android)
+
+- **iOS / iPadOS** ([`ios/README.md`](ios/README.md)): app nativa SwiftUI + extensión AutoFill compartiendo `MasPasswordCore` y `Shared` con macOS. Requiere firma con cuenta Apple Developer (`cd ios && xcodegen generate`).
+- **Android** ([`android/README.md`](android/README.md)): app nativa Kotlin (Material 3) + `AutofillService` con sugerencias inline de teclado (Android 11+), `SaveInfo`, desbloqueo biométrico vinculado a Keystore y caché cifrada offline. El APK debug se publica en cada release.
+
+### Extensión de Chrome
+
+Ver [`extension/README.md`](extension/README.md). Autocompletado integrado en Shadow DOM cerrado (usuario/email, contraseña, OTP y tarjetas), passkeys WebAuthn, guardado/actualización, TOTP 2FA, generador y sesión persistente por device token.
 
 1. Descarga `sesamo-extension-<version>.zip` desde Releases y descomprimelo.
 2. Abre `chrome://extensions` y activa el **modo desarrollador**.
@@ -169,7 +172,9 @@ maspassword/
 | Base de datos | PostgreSQL, sqlx, golang-migrate |
 | Autenticacion | SRP-6a, JWT |
 | Frontend | HTML5, CSS3, JavaScript vanilla |
-| Extension | Manifest V3 (Chrome/Edge) |
+| macOS / iOS | Swift 5.9, SwiftUI, CryptoKit, CommonCrypto, AuthenticationServices (XcodeGen) |
+| Android | Kotlin, Material 3, Android Keystore, AutofillService (Gradle) |
+| Extension | Manifest V3 (Chrome/Edge, Shadow DOM cerrado) |
 
 ## API
 

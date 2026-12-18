@@ -6,72 +6,77 @@ import android.view.View
 import android.view.autofill.AutofillId
 
 /**
- * Deterministic single-pass parse of an autofill [AssistStructure]:
- * find the username and password fields and the page's web domain.
- *
- * Selection order (first match wins):
- *  1. Explicit autofill hints (`android:autofillHints`, or the browser's
- *     mapping of `autocomplete=`): "password" / "username" / "emailAddress".
- *  2. HTML attributes in compat mode: `<input type="password">`.
- *  3. Input types: textPassword / textWebPassword / numberPassword.
- *  4. Name heuristics on idEntry/hint (pass|pwd|contraseña; user|email|
- *     login|correo|usuario|mail).
- *  5. For the username only: the last plain text field seen BEFORE the
- *     password field (the classic login-form shape).
- *
- * The web domain is taken from `ViewNode.webDomain` — the OS/browser-provided
- * value, never text scraped from the page. If no node carries one (a native
- * app), [webDomain] stays null and the caller MUST NOT auto-suggest.
+ * Deterministic single-pass parse of an autofill [AssistStructure]: detects
+ * username, password, OTP and credit-card fields plus the browser-reported
+ * `webDomain` (never text scraped from the page).
  */
 class ParsedStructure private constructor(
     val usernameId: AutofillId?,
     val passwordId: AutofillId?,
+    val usernameValue: String,
+    val passwordValue: String,
+    val cardNumberId: AutofillId?,
+    val cardHolderId: AutofillId?,
+    val cardExpId: AutofillId?,
+    val cardCvvId: AutofillId?,
     val webDomain: String?,
+    val packageName: String?,
 ) {
-    val hasFields: Boolean get() = usernameId != null || passwordId != null
+    val hasLoginFields: Boolean get() = usernameId != null || passwordId != null
+    val hasCardFields: Boolean get() = cardNumberId != null
+    val hasFields: Boolean get() = hasLoginFields || hasCardFields
 
-    /** Ids the fill response should be associated with. */
-    val autofillIds: Array<AutofillId>
+    val loginIds: Array<AutofillId>
         get() = listOfNotNull(usernameId, passwordId).toTypedArray()
+
+    val cardIds: Array<AutofillId>
+        get() = listOfNotNull(cardNumberId, cardHolderId, cardExpId, cardCvvId).toTypedArray()
+
+    val autofillIds: Array<AutofillId>
+        get() = if (hasLoginFields) loginIds else cardIds
 
     companion object {
         private val PASSWORD_NAME_RE = Regex("pass|pwd|contrase", RegexOption.IGNORE_CASE)
         private val USERNAME_NAME_RE = Regex("user|email|login|correo|usuario|mail|account", RegexOption.IGNORE_CASE)
+        private val CARD_NUM_RE = Regex("card.?num|cc.?num|credit.?card|tarjeta", RegexOption.IGNORE_CASE)
+        private val CARD_HOLDER_RE = Regex("card.?holder|name.?on.?card|titular", RegexOption.IGNORE_CASE)
+        private val CARD_EXP_RE = Regex("expir|caduc|cc.?exp", RegexOption.IGNORE_CASE)
+        private val CARD_CVV_RE = Regex("cvv|cvc|csc|security.?code", RegexOption.IGNORE_CASE)
 
         private class Candidate(
             val id: AutofillId,
+            val text: String,
             val isPasswordType: Boolean,
-            val hintsPassword: Boolean,
-            val hintsUsername: Boolean,
-            val namePassword: Boolean,
-            val nameUsername: Boolean,
+            val hints: List<String>,
+            val names: String,
         )
 
         fun parse(structure: AssistStructure): ParsedStructure {
             val fields = ArrayList<Candidate>()
             var webDomain: String? = null
+            val pkg = structure.activityComponent?.packageName
 
             fun visit(node: AssistStructure.ViewNode) {
                 if (webDomain == null) {
                     node.webDomain?.takeIf { it.isNotBlank() }?.let { webDomain = it }
                 }
-                if (node.autofillId != null && node.autofillType == View.AUTOFILL_TYPE_TEXT &&
-                    node.visibility == View.VISIBLE
+                val id = node.autofillId
+                if (id != null && node.autofillType == View.AUTOFILL_TYPE_TEXT &&
+                    (node.visibility == View.VISIBLE || node.autofillValue?.textValue?.isNotEmpty() == true)
                 ) {
                     val hints = node.autofillHints?.map { it.lowercase() } ?: emptyList()
-                    val names = "${node.idEntry.orEmpty()} ${node.hint.orEmpty()}"
-                    val htmlType = node.htmlInfo?.attributes
-                        ?.firstOrNull { it.first.equals("type", ignoreCase = true) }?.second
+                    val htmlName = node.htmlInfo?.attributes?.firstOrNull { it.first.equals("name", true) }?.second.orEmpty()
+                    val htmlType = node.htmlInfo?.attributes?.firstOrNull { it.first.equals("type", true) }?.second.orEmpty()
+                    val htmlAc = node.htmlInfo?.attributes?.firstOrNull { it.first.equals("autocomplete", true) }?.second.orEmpty()
+                    val allHints = (hints + htmlAc.lowercase().split(' ').filter { it.isNotBlank() })
+                    val names = "${node.idEntry.orEmpty()} ${node.hint.orEmpty()} $htmlName"
                     fields.add(
                         Candidate(
-                            id = node.autofillId!!,
-                            isPasswordType = isPasswordInputType(node.inputType) ||
-                                "password".equals(htmlType, ignoreCase = true),
-                            hintsPassword = View.AUTOFILL_HINT_PASSWORD in hints,
-                            hintsUsername = View.AUTOFILL_HINT_USERNAME in hints ||
-                                View.AUTOFILL_HINT_EMAIL_ADDRESS in hints,
-                            namePassword = PASSWORD_NAME_RE.containsMatchIn(names),
-                            nameUsername = USERNAME_NAME_RE.containsMatchIn(names),
+                            id = id,
+                            text = node.autofillValue?.textValue?.toString().orEmpty(),
+                            isPasswordType = isPasswordInputType(node.inputType) || htmlType.equals("password", true),
+                            hints = allHints,
+                            names = names,
                         ),
                     )
                 }
@@ -81,21 +86,37 @@ class ParsedStructure private constructor(
                 visit(structure.getWindowNodeAt(i).rootViewNode)
             }
 
-            val password = fields.firstOrNull { it.hintsPassword }
-                ?: fields.firstOrNull { it.isPasswordType }
-                ?: fields.firstOrNull { it.namePassword }
+            val cardNum = fields.firstOrNull { "creditcardnumber" in it.hints || "cc-number" in it.hints || CARD_NUM_RE.containsMatchIn(it.names) }
+            val cardHolder = fields.firstOrNull { "cc-name" in it.hints || CARD_HOLDER_RE.containsMatchIn(it.names) }
+            val cardExp = fields.firstOrNull { "creditcardexpirationdate" in it.hints || "cc-exp" in it.hints || CARD_EXP_RE.containsMatchIn(it.names) }
+            val cardCvv = fields.firstOrNull { "creditcardsecuritycode" in it.hints || "cc-csc" in it.hints || CARD_CVV_RE.containsMatchIn(it.names) }
 
-            val username = fields.firstOrNull { it.hintsUsername }
-                ?: password?.let { pw ->
-                    // Last non-password text field before the password field.
-                    fields.takeWhile { it !== pw }.lastOrNull { !it.isPasswordType && !it.namePassword }
+            val password = fields.firstOrNull {
+                View.AUTOFILL_HINT_PASSWORD in it.hints || "current-password" in it.hints || "new-password" in it.hints
+            } ?: fields.firstOrNull { it.isPasswordType }
+                ?: fields.firstOrNull { PASSWORD_NAME_RE.containsMatchIn(it.names) && it.id != cardCvv?.id }
+
+            val username = fields.firstOrNull {
+                View.AUTOFILL_HINT_USERNAME in it.hints || View.AUTOFILL_HINT_EMAIL_ADDRESS in it.hints || "email" in it.hints
+            } ?: password?.let { pw ->
+                fields.takeWhile { it !== pw }.lastOrNull {
+                    !it.isPasswordType && !PASSWORD_NAME_RE.containsMatchIn(it.names) && it.id != cardNum?.id
                 }
-                ?: fields.firstOrNull { it.nameUsername && !it.isPasswordType }
+            } ?: fields.firstOrNull {
+                USERNAME_NAME_RE.containsMatchIn(it.names) && !it.isPasswordType && it.id != cardNum?.id
+            }
 
             return ParsedStructure(
                 usernameId = username?.id.takeIf { it != password?.id },
                 passwordId = password?.id,
+                usernameValue = username?.text.orEmpty(),
+                passwordValue = password?.text.orEmpty(),
+                cardNumberId = cardNum?.id,
+                cardHolderId = cardHolder?.id,
+                cardExpId = cardExp?.id,
+                cardCvvId = cardCvv?.id,
                 webDomain = webDomain,
+                packageName = pkg,
             )
         }
 

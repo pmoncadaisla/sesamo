@@ -6,17 +6,9 @@
 // comparison. `evil-google.com`, `paypal.com.attacker.com` and
 // `google.evil.com` do NOT match `google.com` / `paypal.com`.
 //
-// This is a pure module. It works:
-//   - as an ES module (`import`) in the MV3 service worker & popup
-//   - as an ES module in Node (`node --test`) for the test files
-//   - defensively via `self.MP_domain` for any non-module consumer
+// Pure ES module (works in MV3 service worker, popup, and Node).
 // ============================================================
 
-// Embedded set of common multi-part public suffixes (the part of a
-// hostname that is a "registry", e.g. `co.uk`). Not exhaustive — it
-// covers the required set; everything else falls back to the generic
-// "last two labels" rule, which is correct for the vast majority of
-// gTLDs/ccTLDs (.com, .net, .org, .io, .dev, .es, .de, ...).
 const MULTI_PART_SUFFIXES = new Set([
   'co.uk', 'org.uk', 'gov.uk', 'ac.uk',
   'co.jp',
@@ -28,25 +20,21 @@ const MULTI_PART_SUFFIXES = new Set([
   'co.za',
   'com.sg',
   'com.tr',
+  'com.es', 'nom.es', 'org.es',
 ]);
 
-// Is this hostname a bare IP literal (v4 or v6)? Web-platform
-// `URL.hostname` returns IPv6 wrapped in brackets, e.g. `[::1]`.
 function isIpAddress(host) {
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return true;      // IPv4
-  if (host.startsWith('[') && host.endsWith(']')) return true; // IPv6 [..]
-  if (host.includes(':')) return true;                         // bare IPv6
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return true;
+  if (host.startsWith('[') && host.endsWith(']')) return true;
+  if (host.includes(':')) return true;
   return false;
 }
 
-// Reduce a hostname to its registrable domain (eTLD+1).
-// Lowercases, strips a trailing dot and a single leading `www.`.
-// IPs / localhost / single-label hosts are returned unchanged.
 export function registrableDomain(hostname) {
   if (!hostname || typeof hostname !== 'string') return '';
   let host = hostname.trim().toLowerCase();
-  host = host.replace(/\.$/, '');   // strip FQDN trailing dot
-  host = host.replace(/^www\./, ''); // strip a single leading www.
+  host = host.replace(/\.$/, '');
+  host = host.replace(/^www\./, '');
   if (!host) return '';
 
   if (host === 'localhost') return host;
@@ -57,14 +45,12 @@ export function registrableDomain(hostname) {
 
   const lastTwo = labels.slice(-2).join('.');
   if (MULTI_PART_SUFFIXES.has(lastTwo)) {
-    // The public suffix is two labels (e.g. co.uk) -> eTLD+1 is 3 labels.
     return labels.slice(-3).join('.');
   }
-  // Generic case: the public suffix is one label -> eTLD+1 is 2 labels.
   return lastTwo;
 }
 
-function hostnameOf(url) {
+export function hostnameOf(url) {
   try {
     return new URL(url).hostname;
   } catch {
@@ -72,8 +58,19 @@ function hostnameOf(url) {
   }
 }
 
-// True iff both URLs parse AND share the same registrable domain.
-// Returns false on any unparseable / empty input (fail closed).
+// Saved item URLs entered by the user may omit the scheme ("github.com").
+// Retry with https:// ONLY for user-saved item URLs, never for page URLs.
+export function hostnameOfItemUrl(itemUrl) {
+  if (!itemUrl || typeof itemUrl !== 'string') return '';
+  const trimmed = itemUrl.trim();
+  if (!trimmed) return '';
+  const strict = hostnameOf(trimmed);
+  if (strict) return strict;
+  if (trimmed.includes('://')) return '';
+  return hostnameOf('https://' + trimmed);
+}
+
+// Strict: both URLs must parse and share the same registrable domain.
 export function domainsMatch(urlA, urlB) {
   const hostA = hostnameOf(urlA);
   const hostB = hostnameOf(urlB);
@@ -84,8 +81,32 @@ export function domainsMatch(urlA, urlB) {
   return regA === regB;
 }
 
-// Defensive global exposure for non-module consumers (harmless in
-// Node, where `self` is undefined).
+// Match a strict page URL against a user-saved item URL (tolerates missing scheme).
+export function domainsMatchItem(pageUrl, itemUrl) {
+  const hostPage = hostnameOf(pageUrl);
+  const hostItem = hostnameOfItemUrl(itemUrl);
+  if (!hostPage || !hostItem) return false;
+  const regPage = registrableDomain(hostPage);
+  const regItem = registrableDomain(hostItem);
+  if (!regPage || !regItem) return false;
+  return regPage === regItem;
+}
+
+// True when `pageUrl` points to the same Sésamo server as `serverUrl`
+// (same protocol + port, treating bare apex and `www.` as equivalent so
+// both opensesamo.com and www.opensesamo.com bypass extension injection).
+export function sameServerOrigin(pageUrl, serverUrl) {
+  try {
+    const a = new URL(pageUrl);
+    const b = new URL(serverUrl);
+    if (a.protocol !== b.protocol || a.port !== b.port) return false;
+    return a.hostname.replace(/^www\./i, '').toLowerCase() ===
+      b.hostname.replace(/^www\./i, '').toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 if (typeof self !== 'undefined') {
-  self.MP_domain = { registrableDomain, domainsMatch };
+  self.MP_domain = { registrableDomain, domainsMatch, domainsMatchItem, sameServerOrigin, hostnameOf, hostnameOfItemUrl };
 }

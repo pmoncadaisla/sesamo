@@ -1,6 +1,7 @@
 package com.maspassword.app.autofill
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.service.autofill.Dataset
 import android.service.autofill.FillResponse
@@ -19,43 +20,41 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.maspassword.app.App
 import com.maspassword.app.Bg
+import com.maspassword.app.BiometricKeyStore
 import com.maspassword.app.R
 import com.maspassword.app.Session
 import com.maspassword.app.net.WrongPasswordException
 import com.maspassword.app.ui.BiometricGate
+import com.maspassword.app.ui.ClipboardX
 import com.maspassword.app.ui.ItemAdapter
+import com.maspassword.core.Totp
 
-/**
- * The authentication half of autofill, launched by the system from the
- * PendingIntents the service registered. Three modes:
- *
- *  - MODE_CONFIRM: an item was already chosen from the suggestion list;
- *    require biometric / device credential, then return the filled Dataset.
- *  - MODE_UNLOCK: the vault was locked; ask the master password, load items,
- *    then show the picker (domain matches first).
- *  - MODE_PICK: unlocked but nothing auto-matched (native app / unknown
- *    domain); show the searchable picker directly (behind the biometric gate
- *    when enabled).
- *
- * Results are handed back via EXTRA_AUTHENTICATION_RESULT: a [Dataset] for
- * dataset-level auth, a [FillResponse] for response-level auth.
- */
 class AutofillAuthActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_MODE = "mode"
         const val EXTRA_USERNAME_ID = "username_id"
         const val EXTRA_PASSWORD_ID = "password_id"
+        const val EXTRA_CARD_NUMBER_ID = "card_number_id"
+        const val EXTRA_CARD_HOLDER_ID = "card_holder_id"
+        const val EXTRA_CARD_EXP_ID = "card_exp_id"
+        const val EXTRA_CARD_CVV_ID = "card_cvv_id"
         const val EXTRA_WEB_DOMAIN = "web_domain"
         const val EXTRA_ITEM_ID = "item_id"
         const val MODE_CONFIRM = "confirm"
+        const val MODE_CONFIRM_CARD = "confirm_card"
         const val MODE_UNLOCK = "unlock"
         const val MODE_PICK = "pick"
     }
 
     private var usernameId: AutofillId? = null
     private var passwordId: AutofillId? = null
+    private var cardNumberId: AutofillId? = null
+    private var cardHolderId: AutofillId? = null
+    private var cardExpId: AutofillId? = null
+    private var cardCvvId: AutofillId? = null
     private var webDomain: String? = null
+    private var isCardFlow = false
 
     private lateinit var titleView: TextView
     private lateinit var passwordBox: View
@@ -65,12 +64,20 @@ class AutofillAuthActivity : AppCompatActivity() {
     private lateinit var progress: ProgressBar
     private lateinit var adapter: ItemAdapter
 
+    private fun extraId(key: String): AutofillId? =
+        if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(key, AutofillId::class.java)
+        else @Suppress("DEPRECATION") intent.getParcelableExtra(key)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_autofill_auth)
 
-        usernameId = intent.getParcelableExtra(EXTRA_USERNAME_ID)
-        passwordId = intent.getParcelableExtra(EXTRA_PASSWORD_ID)
+        usernameId = extraId(EXTRA_USERNAME_ID)
+        passwordId = extraId(EXTRA_PASSWORD_ID)
+        cardNumberId = extraId(EXTRA_CARD_NUMBER_ID)
+        cardHolderId = extraId(EXTRA_CARD_HOLDER_ID)
+        cardExpId = extraId(EXTRA_CARD_EXP_ID)
+        cardCvvId = extraId(EXTRA_CARD_CVV_ID)
         webDomain = intent.getStringExtra(EXTRA_WEB_DOMAIN)
 
         titleView = findViewById(R.id.aa_title)
@@ -80,7 +87,7 @@ class AutofillAuthActivity : AppCompatActivity() {
         pickerBox = findViewById(R.id.aa_picker_box)
         progress = findViewById(R.id.aa_progress)
 
-        adapter = ItemAdapter { item -> finishWithDataset(item) }
+        adapter = ItemAdapter { item -> finishWithItem(item) }
         findViewById<RecyclerView>(R.id.aa_list).apply {
             layoutManager = LinearLayoutManager(this@AutofillAuthActivity)
             adapter = this@AutofillAuthActivity.adapter
@@ -90,41 +97,75 @@ class AutofillAuthActivity : AppCompatActivity() {
         }
 
         val app = App.from(this)
-        when (intent.getStringExtra(EXTRA_MODE)) {
-            MODE_CONFIRM -> {
+        when (val mode = intent.getStringExtra(EXTRA_MODE)) {
+            MODE_CONFIRM, MODE_CONFIRM_CARD -> {
+                isCardFlow = (mode == MODE_CONFIRM_CARD)
                 val item = app.session.findItem(intent.getStringExtra(EXTRA_ITEM_ID).orEmpty())
                 if (item == null || !app.session.isUnlocked) return cancel()
                 confirmThenReturn(item)
             }
-            MODE_UNLOCK -> showPasswordForm()
+            MODE_UNLOCK -> {
+                isCardFlow = (usernameId == null && passwordId == null && cardNumberId != null)
+                tryBiometricOrPassword()
+            }
             MODE_PICK -> {
-                if (!app.session.isUnlocked) return showPasswordForm()
-                gateThenPick()
+                if (!app.session.isUnlocked) return tryBiometricOrPassword()
+                loadThenShowPicker()
             }
             else -> cancel()
         }
     }
 
-    // --- MODE_CONFIRM ------------------------------------------------------
-
     private fun confirmThenReturn(item: Session.DecryptedItem) {
         titleView.text = getString(R.string.autofill_confirm_title, item.data.title)
         if (BiometricGate.available(this)) {
-            BiometricGate.prompt(
-                this, getString(R.string.autofill_confirm_prompt), item.data.title,
-            ) { ok -> if (ok) finishWithDataset(item) else cancel() }
+            BiometricGate.prompt(this, getString(R.string.autofill_confirm_prompt), item.data.title) { ok ->
+                if (ok) finishWithItem(item) else cancel()
+            }
         } else {
-            // No biometrics and no device credential: explicit tap instead.
             passwordBox.visibility = View.GONE
             pickerBox.visibility = View.GONE
-            val fillButton = findViewById<Button>(R.id.aa_fill_button)
-            fillButton.visibility = View.VISIBLE
-            fillButton.text = getString(R.string.autofill_fill_button, item.data.title)
-            fillButton.setOnClickListener { finishWithDataset(item) }
+            val btn = findViewById<Button>(R.id.aa_fill_button)
+            btn.visibility = View.VISIBLE
+            btn.text = getString(R.string.autofill_fill_button, item.data.title)
+            btn.setOnClickListener { finishWithItem(item) }
         }
     }
 
-    // --- MODE_UNLOCK -------------------------------------------------------
+    private fun tryBiometricOrPassword() {
+        val app = App.from(this)
+        val blob = app.store.biometricKeyBlob
+        if (!blob.isNullOrEmpty() && BiometricGate.availableStrong(this)) {
+            val cipher = BiometricKeyStore.decryptCipher(blob)
+            if (cipher != null) {
+                titleView.text = getString(R.string.autofill_unlock_title)
+                BiometricGate.authenticateCrypto(
+                    this,
+                    getString(R.string.autofill_unlock_title),
+                    app.store.email,
+                    getString(R.string.use_master_password),
+                    cipher,
+                    onSuccess = { authedCipher ->
+                        val derived = BiometricKeyStore.unwrap(authedCipher, blob)
+                        if (derived == null) {
+                            showPasswordForm()
+                            return@authenticateCrypto
+                        }
+                        progress.visibility = View.VISIBLE
+                        Bg.submit(work = { app.repo.unlockWithDerivedKey(derived) }) { res ->
+                            progress.visibility = View.GONE
+                            res.fold(onSuccess = { showPicker() }, onFailure = { showPasswordForm() })
+                        }
+                    },
+                    onCancelOrFail = { showPasswordForm() },
+                )
+                return
+            } else {
+                app.store.clearBiometric()
+            }
+        }
+        showPasswordForm()
+    }
 
     private fun showPasswordForm() {
         titleView.text = getString(R.string.autofill_unlock_title)
@@ -135,10 +176,7 @@ class AutofillAuthActivity : AppCompatActivity() {
             if (password.isEmpty()) return@setOnClickListener
             val app = App.from(this)
             progress.visibility = View.VISIBLE
-            Bg.submit(work = {
-                app.repo.unlock(password)
-                app.repo.loadAll(forceRefresh = false)
-            }) { result ->
+            Bg.submit(work = { app.repo.unlock(password) }) { result ->
                 progress.visibility = View.GONE
                 result.fold(
                     onSuccess = {
@@ -146,32 +184,20 @@ class AutofillAuthActivity : AppCompatActivity() {
                         showPicker()
                     },
                     onFailure = { e ->
-                        statusText.text = if (e is WrongPasswordException) {
-                            getString(R.string.error_wrong_password)
-                        } else {
-                            e.message ?: getString(R.string.error_generic)
-                        }
+                        statusText.text = if (e is WrongPasswordException) getString(R.string.error_wrong_password)
+                        else e.message ?: getString(R.string.error_generic)
                     },
                 )
             }
         }
     }
 
-    // --- MODE_PICK ---------------------------------------------------------
-
-    private fun gateThenPick() {
-        val app = App.from(this)
-        if (app.store.biometricEnabled && BiometricGate.available(this)) {
-            BiometricGate.prompt(this, getString(R.string.biometric_title), webDomain) { ok ->
-                if (ok) loadThenShowPicker() else cancel()
-            }
-        } else {
-            loadThenShowPicker()
-        }
-    }
-
     private fun loadThenShowPicker() {
         val app = App.from(this)
+        if (app.session.snapshot != null) {
+            showPicker()
+            return
+        }
         progress.visibility = View.VISIBLE
         Bg.submit(work = { app.repo.loadAll(forceRefresh = false) }) { result ->
             progress.visibility = View.GONE
@@ -179,36 +205,36 @@ class AutofillAuthActivity : AppCompatActivity() {
         }
     }
 
-    /** Domain matches first, then every login item (searchable). */
     private fun showPicker() {
         val app = App.from(this)
         passwordBox.visibility = View.GONE
         pickerBox.visibility = View.VISIBLE
-        titleView.text = if (webDomain != null) {
-            getString(R.string.autofill_pick_title_domain, webDomain)
-        } else {
-            getString(R.string.autofill_pick_title)
+        if (isCardFlow) {
+            titleView.text = getString(R.string.type_card)
+            adapter.submit(app.repo.cards())
+            return
         }
+        titleView.text = if (webDomain != null) getString(R.string.autofill_pick_title_domain, webDomain)
+        else getString(R.string.autofill_pick_title)
         val matched = app.repo.matchesForDomain(webDomain)
         val all = app.session.snapshot?.items.orEmpty().filter { it.data.isLogin }
-        adapter.submit((matched + (all - matched.toSet())))
+        adapter.submit(matched + (all - matched.toSet()))
     }
 
-    // --- Results -----------------------------------------------------------
-
-    private fun finishWithDataset(item: Session.DecryptedItem) {
+    private fun finishWithItem(item: Session.DecryptedItem) {
+        val app = App.from(this)
+        if (item.data.isLogin && app.store.autoCopyTotp && item.data.hasTotp) {
+            runCatching { Totp.generate(item.data.totpSecret) }.onSuccess {
+                ClipboardX.copy(this, getString(R.string.field_totp), it.code, sensitive = true)
+            }
+        }
         val dataset = buildDataset(item) ?: return cancel()
+        val mode = intent.getStringExtra(EXTRA_MODE)
         val result = Intent().apply {
-            val mode = intent.getStringExtra(EXTRA_MODE)
-            if (mode == MODE_CONFIRM) {
-                // Dataset-level authentication: return the unlocked Dataset.
-                putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dataset)
+            if (mode == MODE_UNLOCK) {
+                putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, FillResponse.Builder().addDataset(dataset).build())
             } else {
-                // Response-level authentication: return a full FillResponse.
-                putExtra(
-                    AutofillManager.EXTRA_AUTHENTICATION_RESULT,
-                    FillResponse.Builder().addDataset(dataset).build(),
-                )
+                putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dataset)
             }
         }
         setResult(RESULT_OK, result)
@@ -217,17 +243,23 @@ class AutofillAuthActivity : AppCompatActivity() {
 
     @Suppress("DEPRECATION")
     private fun buildDataset(item: Session.DecryptedItem): Dataset? {
-        val uId = usernameId
-        val pId = passwordId
-        if (uId == null && pId == null) return null
+        val d = item.data
         val pres = RemoteViews(packageName, R.layout.autofill_dataset).apply {
-            setTextViewText(R.id.af_title, item.data.title.ifBlank { getString(R.string.item_untitled) })
-            setTextViewText(R.id.af_subtitle, item.data.username)
+            setTextViewText(R.id.af_title, d.title.ifBlank { getString(R.string.item_untitled) })
+            setTextViewText(R.id.af_subtitle, d.subtitle)
         }
-        return Dataset.Builder().apply {
-            uId?.let { setValue(it, AutofillValue.forText(item.data.username), pres) }
-            pId?.let { setValue(it, AutofillValue.forText(item.data.password), pres) }
-        }.build()
+        val b = Dataset.Builder()
+        var any = false
+        if (isCardFlow || d.isCard) {
+            cardNumberId?.let { if (d.cardNumber.isNotEmpty()) { b.setValue(it, AutofillValue.forText(d.cardNumber), pres); any = true } }
+            cardHolderId?.let { if (d.cardHolder.isNotEmpty()) { b.setValue(it, AutofillValue.forText(d.cardHolder), pres); any = true } }
+            cardExpId?.let { if (d.cardExp.isNotEmpty()) { b.setValue(it, AutofillValue.forText(d.cardExp), pres); any = true } }
+            cardCvvId?.let { if (d.cardCvv.isNotEmpty()) { b.setValue(it, AutofillValue.forText(d.cardCvv), pres); any = true } }
+        } else {
+            usernameId?.let { b.setValue(it, AutofillValue.forText(d.username), pres); any = true }
+            passwordId?.let { b.setValue(it, AutofillValue.forText(d.password), pres); any = true }
+        }
+        return if (any) b.build() else null
     }
 
     private fun cancel() {

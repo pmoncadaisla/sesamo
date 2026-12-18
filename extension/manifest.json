@@ -1,13 +1,16 @@
 {
   "manifest_version": 3,
   "name": "Sésamo",
-  "version": "0.10.0",
-  "description": "Gestor de contraseñas de conocimiento cero: autocompletado, passkeys, guardado y generador",
+  "version": "0.18.0",
+  "description": "Gestor de contraseñas zero-knowledge: autocompletado integrado, passkeys, tarjetas, 2FA, guardado y generador",
   "permissions": [
     "storage",
     "activeTab",
     "scripting",
-    "identity"
+    "identity",
+    "alarms",
+    "contextMenus",
+    "clipboardWrite"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -17,11 +20,28 @@
     "type": "module"
   },
   "action": {
+    "default_title": "Sésamo",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon-16.png",
       "48": "icons/icon-48.png",
       "128": "icons/icon-128.png"
+    }
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+Y",
+        "mac": "Command+Shift+Y"
+      },
+      "description": "Abrir Sésamo"
+    },
+    "autofill": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+L",
+        "mac": "Command+Shift+L"
+      },
+      "description": "Autocompletar credenciales en la página actual"
     }
   },
   "content_scripts": [
@@ -34,8 +54,8 @@
     {
       "matches": ["<all_urls>"],
       "js": ["content.js"],
-      "css": ["content.css"],
-      "run_at": "document_idle"
+      "run_at": "document_idle",
+      "all_frames": true
     }
   ],
   "icons": {

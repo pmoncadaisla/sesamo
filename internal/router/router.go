@@ -76,6 +76,7 @@ func Setup(
 			c.JSON(http.StatusOK, gin.H{
 				"iap_enabled":        iapEnabled,
 				"sso_providers":      ssoHandler.ProviderList(),
+				"native_sso":         true,
 				"signup_enabled":     signupEnabled,
 				"password_login":     passwordLoginEnabled,
 				"passkey_login":      true,

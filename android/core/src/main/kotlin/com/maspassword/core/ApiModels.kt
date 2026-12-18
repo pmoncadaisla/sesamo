@@ -42,7 +42,62 @@ object ApiModels {
         val version: Int,
     )
 
+    data class SsoProvider(val id: String, val name: String)
+
+    data class AuthMode(
+        val defaultTheme: String,
+        val version: String,
+        val passwordLogin: Boolean,
+        val nativeSso: Boolean,
+        val ssoProviders: List<SsoProvider>,
+    )
+
+    data class CreatedDevice(val id: String, val name: String, val token: String)
+
     data class ApiError(val code: String, val message: String)
+
+    fun parseAuthMode(json: String): AuthMode {
+        val o = obj(json, "auth mode")
+        val providers = mutableListOf<SsoProvider>()
+        o.optJSONArray("sso_providers")?.let { a ->
+            for (i in 0 until a.length()) {
+                val p = a.optJSONObject(i) ?: continue
+                val id = optStr(p, "id")
+                if (id.isNotBlank()) providers.add(SsoProvider(id, optStr(p, "name").ifBlank { id }))
+            }
+        }
+        return AuthMode(
+            defaultTheme = optStr(o, "default_theme"),
+            version = optStr(o, "version"),
+            passwordLogin = o.optBoolean("password_login", false),
+            nativeSso = o.optBoolean("native_sso", false),
+            ssoProviders = providers,
+        )
+    }
+
+    fun parseCreatedDevice(json: String): CreatedDevice {
+        val o = obj(json, "device")
+        return CreatedDevice(optStr(o, "id"), optStr(o, "name"), optStr(o, "token"))
+    }
+
+    fun parseVault(json: String): VaultSummary {
+        val o = obj(json, "vault")
+        return VaultSummary(
+            id = optStr(o, "id"),
+            nameEncrypted = optStr(o, "name_encrypted"),
+            teamId = if (o.isNull("team_id")) null else o.optString("team_id"),
+        )
+    }
+
+    fun parseItem(json: String): EncryptedItem {
+        val o = obj(json, "item")
+        return EncryptedItem(
+            id = optStr(o, "id"),
+            vaultId = optStr(o, "vault_id"),
+            dataEncrypted = optStr(o, "data_encrypted"),
+            version = o.optInt("version", 1),
+        )
+    }
 
     fun parseSession(json: String): SessionInfo {
         val o = obj(json, "session")

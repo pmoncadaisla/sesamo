@@ -2,6 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:fitsSystemWindows="true"
     android:gravity="center_vertical"
     android:orientation="vertical"
     android:padding="24dp">
@@ -10,7 +11,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="@string/unlock_title"
-        android:textSize="24sp"
+        android:textSize="26sp"
         android:textStyle="bold" />
 
     <TextView
@@ -21,11 +22,19 @@
         android:textColor="@color/mp_muted"
         android:textSize="14sp" />
 
+    <Button
+        android:id="@+id/unlock_bio_button"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:text="@string/unlock_with_biometrics"
+        android:visibility="gone" />
+
     <EditText
         android:id="@+id/unlock_password_input"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="20dp"
+        android:layout_marginTop="16dp"
         android:hint="@string/unlock_password_hint"
         android:importantForAutofill="no"
         android:inputType="textPassword" />

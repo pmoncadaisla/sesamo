@@ -8,7 +8,6 @@ import androidx.recyclerview.widget.RecyclerView
 import com.maspassword.app.R
 import com.maspassword.app.Session
 
-/** Flat list of decrypted items with client-side search filtering. */
 class ItemAdapter(
     private val onClick: (Session.DecryptedItem) -> Unit,
 ) : RecyclerView.Adapter<ItemAdapter.Holder>() {
@@ -34,10 +33,8 @@ class ItemAdapter(
 
     override fun getItemCount() = shown.size
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
-        val view = LayoutInflater.from(parent.context).inflate(R.layout.row_item, parent, false)
-        return Holder(view)
-    }
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder =
+        Holder(LayoutInflater.from(parent.context).inflate(R.layout.row_item, parent, false))
 
     override fun onBindViewHolder(holder: Holder, position: Int) = holder.bind(shown[position])
 
@@ -50,9 +47,19 @@ class ItemAdapter(
         fun bind(item: Session.DecryptedItem) {
             val d = item.data
             val name = d.title.ifBlank { itemView.context.getString(R.string.item_untitled) }
-            initial.text = name.take(1).uppercase()
-            title.text = name
-            val sub = listOf(d.username, item.vaultName).filter { it.isNotBlank() }
+            initial.text = when {
+                d.icon.isNotBlank() -> d.icon
+                d.isCard -> "💳"
+                d.isNote -> "📝"
+                d.isIdentity -> "🪪"
+                else -> name.take(1).uppercase()
+            }
+            val badges = buildString {
+                if (d.hasTotp) append("  [2FA]")
+                if (d.hasPasskey) append("  [PK]")
+            }
+            title.text = name + badges
+            val sub = listOf(d.subtitle, item.vaultName).filter { it.isNotBlank() }
             subtitle.text = sub.joinToString("  ·  ")
             subtitle.visibility = if (subtitle.text.isBlank()) View.GONE else View.VISIBLE
             favorite.visibility = if (d.favorite) View.VISIBLE else View.GONE

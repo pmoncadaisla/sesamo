@@ -1,27 +1,42 @@
 import Foundation
 
-/// Identifiers shared between the app and the AutoFill extension.
-///
-/// IMPORTANT (signing): both `appGroupId` and the keychain access group
-/// `com.maspassword.shared` must exist in BOTH targets' entitlements — see
-/// ios/project.yml, which declares them, and ios/README.md for the developer
-/// portal setup. The keychain code deliberately does NOT pass
-/// kSecAttrAccessGroup: items land in the FIRST keychain-access-group of the
-/// entitlements, which project.yml keeps as the shared group for both
-/// targets. Do not reorder the entitlement arrays.
+/// Identifiers and defaults shared across the iOS app, macOS app, and both
+/// AutoFill credential provider extensions.
 enum MPConstants {
+    static let defaultServerUrl = "https://opensesamo.com"
+    static let callbackScheme = "sesamo"
+    static let callbackUrl = "sesamo://auth/callback"
+    static let appVersion = "0.18.0"
+
     /// App Group container shared by app + extension (encrypted cache lives here).
     static let appGroupId = "group.com.maspassword.shared"
 
-    /// Keychain service name for the linked-account record.
+    /// Keychain service/account for the linked-account record (no key material).
     static let keychainService = "com.maspassword.account"
-
-    /// Keychain account name for the single linked-account record.
     static let keychainAccount = "linked-account"
+
+    /// Keychain entry for the OPTIONAL biometric-protected 32-byte derived key.
+    static let bioKeyService = "com.maspassword.biometric-key"
+    static let bioKeyAccount = "derived-key"
 
     /// UserDefaults(suiteName: appGroupId) keys.
     static let biometricGateKey = "mp.biometricGateEnabled"
+    static let biometricUnlockKey = "mp.biometricUnlockEnabled"
+    static let autoLockMinutesKey = "mp.autoLockMinutes"
+    static let autoCopyTotpKey = "mp.autoCopyTotp"
+    static let clipboardTtlKey = "mp.clipboardTtlSeconds"
 
-    /// Clipboard auto-expiration for copied secrets, in seconds.
-    static let clipboardTtlSeconds: TimeInterval = 60
+    static var sharedDefaults: UserDefaults {
+        UserDefaults(suiteName: appGroupId) ?? .standard
+    }
+
+    static var defaultAutoLockMinutes: Int {
+        #if os(macOS)
+        return 15
+        #else
+        return 5
+        #endif
+    }
+
+    static let defaultClipboardTtlSeconds: TimeInterval = 45
 }

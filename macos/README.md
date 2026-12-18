@@ -1,0 +1,31 @@
+# Sésamo macOS
+
+App nativa de escritorio en SwiftUI para macOS 13+ (universal `arm64` + `x86_64`), con extensión `SesamoAutoFill` (`ASCredentialProviderExtension`) embebida para autocompletado del sistema en Safari y apps nativas. Sustituye al antiguo wrapper Tauri y comparte `MasPasswordCore`, `Shared` y `SharedApp` con la app de iOS.
+
+## Qué incluye
+
+- **Interfaz nativa de 3 columnas** (`NavigationSplitView`): categorías (todos, favoritos, inicios de sesión, tarjetas, notas seguras, identidades, passkeys), herramientas y bóvedas personales/compartidas.
+- **Acceso rápido en la barra de menús** (`MenuBarExtra`): desbloqueo, búsqueda, copia rápida de usuario/contraseña/2FA y generador con un clic.
+- **CRUD completo** compatible byte a byte con `web/app.js` (conserva campos desconocidos y passkeys embebidos al editar).
+- **Inicio de sesión SSO nativo** (`ASWebAuthenticationSession` → `sesamo://auth/callback`, intercambiado por un `mpd_...` revocable vía `POST /api/devices`) cuando el servidor anuncia `native_sso: true`, además de vinculación por código QR o token pegado. Por defecto apunta a `https://opensesamo.com`.
+- **Caché cifrada offline** y **desbloqueo biométrico opcional** con Touch ID (guarda la clave derivada de 32 bytes en el llavero protegido con `.biometryCurrentSet`, nunca la contraseña maestra). Nota: en compilaciones `.dmg` sin firmar con cuenta Apple Developer, macOS devuelve `-34018` para el Data Protection Keychain; la app degrada limpiamente a contraseña maestra.
+- **Generador** (contraseñas y frases clave) y **auditoría de seguridad local** (débiles, repetidas, sin 2FA).
+- **Portapapeles temporal y oculto** (`TransientType` + `ConcealedType`, borrado automático tras 45 s si no ha cambiado) y **autobloqueo configurable**.
+- **Atajos**: `⌘N` nuevo elemento, `⌘E` editar, `⌘R` sincronizar, `⌘L` bloquear, `⌘,` ajustes.
+
+## Compilar desde código
+
+Requiere Xcode y `xcodegen` (`brew install xcodegen`):
+
+```bash
+cd macos
+xcodegen generate
+open Sesamo.xcodeproj
+```
+
+Para generar el `.dmg` universal sin firmar:
+
+```bash
+./macos/scripts/build-dmg.sh v0.18.0
+# deja dist/Sesamo-v0.18.0-macos-universal.dmg y .app.zip
+```

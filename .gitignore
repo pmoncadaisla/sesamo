@@ -13,3 +13,4 @@ tmp/
 .jwt-secret
 /server
 /client
+/dist/

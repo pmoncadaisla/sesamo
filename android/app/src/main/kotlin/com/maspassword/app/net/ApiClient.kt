@@ -5,7 +5,6 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** A server-reported or transport-level API failure. */
 class ApiException(
     val code: String,
     message: String,
@@ -15,65 +14,63 @@ class ApiException(
 }
 
 /**
- * Minimal HTTP client on HttpURLConnection — no OkHttp, no TLS pinning
- * surprises, nothing to audit beyond the platform. The app only ever needs
- * authenticated GETs (it is a read-only client), sent with the device token:
- * `Authorization: Bearer mpd_...` (see internal/middleware/device.go).
- *
- * IAP note: redirects are NOT followed. A Google-IAP-fronted deployment
- * answers API calls with a 302 to accounts.google.com — surfaced here as a
- * clear IAP_BLOCKED error instead of a confusing JSON parse failure
- * (see README "IAP caveat").
+ * Dependency-free HTTP client on HttpURLConnection (GET/POST/PUT/DELETE).
+ * Never follows redirects so SSO/IAP proxies surface clearly.
  */
-class ApiClient(baseUrl: String, private val deviceToken: String) {
+class ApiClient(baseUrl: String, private val bearerToken: String? = null) {
 
     private val base = baseUrl.trimEnd('/')
 
-    fun get(path: String): String {
+    fun get(path: String): String = request("GET", path, null)
+    fun post(path: String, jsonBody: String): String = request("POST", path, jsonBody)
+    fun put(path: String, jsonBody: String): String = request("PUT", path, jsonBody)
+    fun delete(path: String): String = request("DELETE", path, null)
+
+    private fun request(method: String, path: String, jsonBody: String?): String {
         val conn = (URL(base + path).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
+            requestMethod = method
             instanceFollowRedirects = false
             connectTimeout = 15_000
             readTimeout = 20_000
-            setRequestProperty("Authorization", "Bearer $deviceToken")
+            if (!bearerToken.isNullOrEmpty()) {
+                setRequestProperty("Authorization", "Bearer $bearerToken")
+            }
             setRequestProperty("Accept", "application/json")
+            if (jsonBody != null) {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
         }
         try {
+            if (jsonBody != null) {
+                try {
+                    conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
+                } catch (e: IOException) {
+                    throw ApiException("NETWORK", "cannot reach $base (${e.message})")
+                }
+            }
             val status = try {
                 conn.responseCode
             } catch (e: IOException) {
                 throw ApiException("NETWORK", "cannot reach $base (${e.message})")
             }
-
+            if (status == 204) return ""
             if (status in 300..399) {
-                throw ApiException(
-                    "IAP_BLOCKED",
-                    "$base redirected the API call to a login page — an IAP-protected " +
-                        "deployment cannot serve non-browser clients (see android/README.md)",
-                    status,
-                )
+                throw ApiException("IAP_BLOCKED", "$base redirected API call to login/HTML", status)
             }
-
             val body = try {
                 (if (status >= 400) conn.errorStream else conn.inputStream)
                     ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
             } catch (e: IOException) {
-                throw ApiException("NETWORK", "error reading response from $base (${e.message})", status)
+                throw ApiException("NETWORK", "error reading response (${e.message})", status)
             }
-
             if (status >= 400) {
                 val err = ApiModels.parseError(body)
-                throw ApiException(err?.code ?: "HTTP_$status", err?.message ?: "request failed (HTTP $status)", status)
+                throw ApiException(err?.code ?: "HTTP_$status", err?.message ?: "HTTP $status", status)
             }
-
             val contentType = conn.contentType ?: ""
-            if (contentType.contains("text/html", ignoreCase = true)) {
-                throw ApiException(
-                    "IAP_BLOCKED",
-                    "$base answered with an HTML page instead of JSON — likely an " +
-                        "IAP/SSO interstitial (see android/README.md)",
-                    status,
-                )
+            if (contentType.contains("text/html", ignoreCase = true) || body.trimStart().startsWith("<")) {
+                throw ApiException("IAP_BLOCKED", "$base answered with HTML instead of JSON", status)
             }
             return body
         } finally {

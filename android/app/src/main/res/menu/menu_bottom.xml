@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/nav_items" android:title="@string/nav_items" android:icon="@android:drawable/ic_lock_idle_lock" />
+    <item android:id="@+id/nav_vaults" android:title="@string/nav_vaults" android:icon="@android:drawable/ic_menu_agenda" />
+    <item android:id="@+id/nav_generator" android:title="@string/nav_generator" android:icon="@android:drawable/ic_menu_manage" />
+    <item android:id="@+id/nav_security" android:title="@string/nav_security" android:icon="@drawable/ic_shield" />
+    <item android:id="@+id/nav_settings" android:title="@string/nav_settings" android:icon="@android:drawable/ic_menu_preferences" />
+</menu>

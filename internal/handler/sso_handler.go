@@ -21,11 +21,13 @@ import (
 	"github.com/masorange/maspassword/internal/service"
 )
 
-// extRedirectPattern accepts only Chrome's dedicated extension-redirect
-// origin (chrome.identity.getRedirectURL): a 32-char a-p extension id under
-// chromiumapp.org, https only. Anything else is rejected so the SSO flow
-// can never be turned into an open redirect for the session token.
-var extRedirectPattern = regexp.MustCompile(`^https://[a-p]{32}\.chromiumapp\.org(/[A-Za-z0-9._~/-]*)?$`)
+// extRedirectPattern accepts Chrome's dedicated extension-redirect origin
+// (chrome.identity.getRedirectURL: 32-char a-p extension id under
+// chromiumapp.org, https only) or the exact native-app callback URI
+// `sesamo://auth/callback` used by the macOS, iOS and Android clients
+// (ASWebAuthenticationSession / Chrome Custom Tabs). Anything else is rejected
+// so the SSO flow can never be turned into an open redirect.
+var extRedirectPattern = regexp.MustCompile(`^(https://[a-p]{32}\.chromiumapp\.org(/[A-Za-z0-9._~/-]*)?|sesamo://auth/callback)$`)
 
 // SSOHandler implements the app-level OIDC login flow under /auth/sso.
 // It is provider-agnostic: everything specific to an IdP lives in the

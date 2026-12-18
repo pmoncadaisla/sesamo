@@ -12,7 +12,7 @@ Siempre que terminemos algo y esté mergeado en `main`, se publica release en Gi
    git tag vX.Y.Z && git push origin vX.Y.Z
    ```
 
-   El workflow `release.yml` ejecuta los tests, compila el `.dmg`, el zip de la extensión y la imagen Docker multi-arch, y publica la Release. Esperar a que acabe en verde: `gh run watch`.
+   El workflow `release.yml` ejecuta los tests, compila el `.dmg` universal de macOS, verifica el build de iOS, compila el `.apk` de Android, empaqueta el zip de la extensión y construye la imagen Docker multi-arch, y publica la Release. Esperar a que acabe en verde: `gh run watch`.
 
 2. **Desplegar en Cloud Run**. Producción es el proyecto `mm-sesamo-prod` (servicio `sesamo`, región `europe-southwest1`, dominio https://opensesamo.com). La imagen se construye con Cloud Build en `mm-test-pmoncada` (en `mm-sesamo-prod` una org policy impide el bucket de staging de Cloud Build) y se copia por digest al registry de producción; la tag de imagen va sin `v` (ej. `0.11.0`):
 

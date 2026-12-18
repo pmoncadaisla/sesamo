@@ -149,6 +149,7 @@ section { padding: 76px 0; }
 .apps-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 22px; }
 @media (max-width: 820px) { .apps-grid { grid-template-columns: 1fr; } }
 .app-card { border: 2px solid var(--ink); padding: 26px; display: flex; flex-direction: column; gap: 10px; }
+.app-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .app-card h3 { display: flex; align-items: center; gap: 10px; }
 .app-tag { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; background: var(--grey-1); padding: 3px 8px; }
 .app-card p { font-size: 14.5px; flex: 1; }
@@ -321,12 +322,17 @@ footer a:hover { color: var(--orange); }
         <div class="app-card">
           <h3><span data-i18n="landing.apps.ext.title">Extensión de navegador</span> <span class="app-tag">Chrome · Edge</span></h3>
           <p data-i18n-html="landing.apps.ext.text">Autocompleta credenciales en el sitio en el que estás. Se descarga como zip y se carga desde <code>chrome://extensions</code> en modo desarrollador.</p>
-          <a class="btn btn-outline" href="https://github.com/pmoncadaisla/maspassword/releases/latest" data-i18n="landing.apps.ext.cta">Descargar extensión</a>
+          <a class="btn btn-outline" href="https://github.com/pmoncadaisla/sesamo/releases/latest" data-i18n="landing.apps.ext.cta">Descargar extensión</a>
         </div>
         <div class="app-card">
           <h3><span data-i18n="landing.apps.desktop.title">App de escritorio</span> <span class="app-tag">macOS</span></h3>
-          <p data-i18n-html="landing.apps.desktop.text">Binario universal para Apple Silicon e Intel. Cada release incluye <code>SHA256SUMS.txt</code> para verificar la descarga.</p>
-          <a class="btn btn-outline" href="https://github.com/pmoncadaisla/maspassword/releases/latest" data-i18n="landing.apps.desktop.cta">Descargar .dmg</a>
+          <p data-i18n-html="landing.apps.desktop.text">App nativa SwiftUI (Apple Silicon e Intel) con acceso rápido en la barra de menús, Touch ID y autorrelleno del sistema.</p>
+          <a class="btn btn-outline" href="https://github.com/pmoncadaisla/sesamo/releases/latest" data-i18n="landing.apps.desktop.cta">Descargar .dmg</a>
+        </div>
+        <div class="app-card">
+          <h3><span data-i18n="landing.apps.mobile.title">Apps móviles</span> <span class="app-tag">iOS · Android</span></h3>
+          <p data-i18n="landing.apps.mobile.text">Clientes nativos con caché cifrada offline, Face ID / huella, edición completa, generador y autorrelleno integrado.</p>
+          <a class="btn btn-outline" href="https://github.com/pmoncadaisla/sesamo/releases/latest" data-i18n="landing.apps.mobile.cta">Ver descargas</a>
         </div>
         <div class="app-card">
           <h3><span data-i18n="landing.apps.docker.title">Autoalojado</span> <span class="app-tag">Docker</span></h3>

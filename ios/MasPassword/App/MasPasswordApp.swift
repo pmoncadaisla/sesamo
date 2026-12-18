@@ -9,6 +9,7 @@ struct MasPasswordApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(appState)
+                .tint(SesamoTheme.accent)
                 .onChange(of: scenePhase) { newPhase in
                     appState.handleScenePhase(newPhase)
                 }
@@ -16,8 +17,6 @@ struct MasPasswordApp: App {
     }
 }
 
-/// Phase switch: link wizard / master-password unlock / vault browser,
-/// with the biometric curtain overlaid while re-gating.
 struct RootView: View {
     @EnvironmentObject private var appState: AppState
 
@@ -25,31 +24,28 @@ struct RootView: View {
         ZStack {
             switch appState.phase {
             case .unlinked:
-                LinkView()
+                IOSLinkView()
             case .locked:
-                UnlockView()
+                UnlockSharedView()
             case .unlocked:
-                VaultsView()
+                IOSMainTabView()
             }
 
             if appState.biometricallyCovered {
-                BiometricCurtain()
+                ZStack {
+                    Rectangle().fill(.ultraThinMaterial).ignoresSafeArea()
+                    VStack(spacing: 14) {
+                        SesamoBadgeIcon(size: 58)
+                        Text("sésamo").font(.title3.bold())
+                    }
+                }
+                .transition(.opacity)
             }
+        }
+        .overlay(alignment: .bottom) {
+            ToastOverlay(message: appState.toastMessage)
         }
         .animation(.default, value: appState.phase)
-    }
-}
-
-/// Opaque cover shown over an unlocked app until Face ID / passcode succeeds.
-struct BiometricCurtain: View {
-    var body: some View {
-        ZStack {
-            Rectangle().fill(.ultraThinMaterial).ignoresSafeArea()
-            VStack(spacing: 12) {
-                Image(systemName: "lock.fill").font(.system(size: 42))
-                Text("Sésamo is locked").font(.headline)
-            }
-        }
-        .transition(.opacity)
+        .animation(.easeInOut(duration: 0.2), value: appState.toastMessage)
     }
 }

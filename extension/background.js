@@ -1,23 +1,31 @@
 // ============================================================
-// Sésamo — Chrome Extension Background Service Worker
-// Handles auth, API, crypto, and item matching
+// Sésamo — Chrome Extension Background Service Worker (MV3)
 //
-// Declared as a MODULE service worker (manifest background.type =
-// "module") so it can import the shared, anti-phishing domain
-// matcher below.
+// Zero-knowledge security invariants:
+//  - Master password is NEVER stored anywhere.
+//  - Derived AES key & RSA private key live in RAM + chrome.storage.session
+//    (memory-only, wiped on lock / auto-lock / browser close).
+//  - Persistent link (chrome.storage.local) holds ONLY the revocable
+//    `mpd_...` device token, server URL, email and encrypted private key —
+//    plus a ciphertext-only offline vault cache matching iOS/Android.
+//  - Content scripts NEVER choose the origin/URL: all matching, secret
+//    retrieval, save staging and WebAuthn calls use `sender.url` /
+//    `sender.origin`. Matching lists return metadata only; secrets are
+//    released only on explicit user fill for a matching domain.
 // ============================================================
 
-import { domainsMatch } from './domain.js';
-import { generatePassword } from './generator.js';
+import { domainsMatch, domainsMatchItem, registrableDomain, sameServerOrigin } from './domain.js';
+import { generatePassword, generatePassphrase } from './generator.js';
+import { extractTotpConfig, generateTOTP } from './totp.js';
 import {
   ALG_ES256, FLAG_UP, FLAG_UV, FLAG_BE, FLAG_BS, FLAG_AT,
-  b64urlEncode, b64urlDecode, concatBytes, coseEc2Key, buildAuthData,
+  b64urlEncode, coseEc2Key, buildAuthData,
   buildAttestedCredentialData, buildAttestationObject, rpIdValidFor,
   sha256, generatePasskeyKeypair, spkiFromPrivateJwk, signAssertion,
   randomCredentialId,
 } from './webauthn.js';
 
-// --- BLAKE2b-256 (inlined) ---
+// --- BLAKE2b-256 (for SRP-6a) ---
 const BLAKE2B_IV = [
   0xF3BCC908n, 0x6A09E667n, 0x84CAA73Bn, 0xBB67AE85n,
   0xFE94F82Bn, 0x3C6EF372n, 0x5F1D36F1n, 0xA54FF53An,
@@ -98,7 +106,7 @@ function blake2b256Multi(...inputs) {
   return blake2bFinal(ctx);
 }
 
-// --- SRP-6a (inlined) ---
+// --- SRP-6a ---
 const N_HEX='ac6bdb41324a9a9bf166de5e1389582faf72b6651987ee07fc3192943db56050a37329cbb4a099ed8193e0757767a13dd52312ab4b03310dcd7f48a9da04fd50e8083969edb767b0cf6095179a163ab3661a05fbd5faaae82918a9962f0b93b855f97993ec975eeaa80d740adbf4ff747359d041d5c33ea71d281e446b14773bca97b43a23fb801676bd207a436c6481f1d2b9078717461a5b9d32e688f87748544523b524b0d57d5ea77a2775d2ecfa032cfbdbf52fb3786160279004e57ae6af874e7303ce53299ccc041c7bc308d82a5698f3a8d0c38271ae35f8e9dbfbb694b5c803d89f7ae435de236d525f54759b65e372fcd68ef20fa7111f9e4aff73';
 const SRP_N=BigInt('0x'+N_HEX);
 const SRP_g=2n;
@@ -140,154 +148,208 @@ function srpLogin(email, password) {
 }
 
 // --- Crypto helpers ---
+function bytesToBase64(bytes) {
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
 async function deriveKey(password, email) {
-  const enc=new TextEncoder();
-  const km=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveKey']);
+  const enc = new TextEncoder();
+  const km = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey(
-    {name:'PBKDF2',salt:enc.encode('vault-internal:'+email),iterations:600000,hash:'SHA-256'},
-    km,{name:'AES-GCM',length:256},true,['encrypt','decrypt'] // extractable for session storage
+    { name: 'PBKDF2', salt: enc.encode('vault-internal:' + email), iterations: 600000, hash: 'SHA-256' },
+    km, { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']
   );
 }
 async function encryptData(key, plaintext) {
-  const iv=crypto.getRandomValues(new Uint8Array(12));
-  const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(plaintext));
-  const c=new Uint8Array(iv.length+ct.byteLength);c.set(iv);c.set(new Uint8Array(ct),iv.length);
-  return btoa(String.fromCharCode(...c));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(plaintext));
+  const c = new Uint8Array(iv.length + ct.byteLength);
+  c.set(iv);
+  c.set(new Uint8Array(ct), iv.length);
+  return bytesToBase64(c);
 }
 async function decryptData(key, encoded) {
-  const c=Uint8Array.from(atob(encoded),x=>x.charCodeAt(0));
-  const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:c.slice(0,12)},key,c.slice(12));
+  const c = Uint8Array.from(atob(encoded), x => x.charCodeAt(0));
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: c.slice(0, 12) }, key, c.slice(12));
   return new TextDecoder().decode(pt);
 }
 async function exportKey(key) {
-  const raw=await crypto.subtle.exportKey('raw',key);
-  return btoa(String.fromCharCode(...new Uint8Array(raw)));
+  return bytesToBase64(new Uint8Array(await crypto.subtle.exportKey('raw', key)));
 }
 async function importKey(b64) {
-  const raw=Uint8Array.from(atob(b64),c=>c.charCodeAt(0));
-  return crypto.subtle.importKey('raw',raw,{name:'AES-GCM',length:256},true,['encrypt','decrypt']);
+  const raw = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
 }
-
-// --- RSA helpers for shared vaults ---
 async function decryptPrivateKey(encKey, encrypted) {
-  const json = await decryptData(encKey, encrypted);
-  const jwk = JSON.parse(json);
+  const jwk = JSON.parse(await decryptData(encKey, encrypted));
   return crypto.subtle.importKey('jwk', jwk, { name: 'RSA-OAEP', hash: 'SHA-256' }, true, ['decrypt']);
 }
-
 async function decryptWithPrivateKey(privKey, encoded) {
-  const ciphertext = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
-  const plaintext = await crypto.subtle.decrypt({ name: 'RSA-OAEP' }, privKey, ciphertext);
-  return new TextDecoder().decode(plaintext);
+  const ct = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+  const pt = await crypto.subtle.decrypt({ name: 'RSA-OAEP' }, privKey, ct);
+  return new TextDecoder().decode(pt);
 }
-
 async function importVaultKey(b64) {
   const raw = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
   return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
 }
-
 async function exportRsaKey(rsaKey) {
-  const jwk = await crypto.subtle.exportKey('jwk', rsaKey);
-  return JSON.stringify(jwk);
+  return JSON.stringify(await crypto.subtle.exportKey('jwk', rsaKey));
 }
-
 async function importRsaKey(jwkStr) {
-  const jwk = JSON.parse(jwkStr);
-  return crypto.subtle.importKey('jwk', jwk, { name: 'RSA-OAEP', hash: 'SHA-256' }, true, ['decrypt']);
+  return crypto.subtle.importKey('jwk', JSON.parse(jwkStr), { name: 'RSA-OAEP', hash: 'SHA-256' }, true, ['decrypt']);
 }
 
-// --- State ---
-// Out of the box the extension talks to the corporate Cloud Run deployment;
-// the login screen still lets the user point it anywhere else.
-const DEFAULT_SERVER_URL = 'https://maspassword-113854647415.europe-southwest1.run.app';
+// --- Constants & State ---
+const DEFAULT_SERVER_URL = 'https://opensesamo.com';
+const LEGACY_SERVER_URL = 'https://maspassword-113854647415.europe-southwest1.run.app';
+const AUTOLOCK_ALARM = 'sesamo-autolock';
+const MODE_TTL_MS = 300000;
+const PENDING_TTL_MS = 60000;
+const DEFAULT_SETTINGS = {
+  autoLockMinutes: 15,
+  autoCopyTotp: true,
+  clipboardClearSeconds: 30,
+  inlineAutofill: true,
+  neverSaveDomains: [],
+};
 
 let serverUrl = DEFAULT_SERVER_URL;
-let token = null;
-let encKey = null;
-let privateKey = null; // RSA private key for shared vault decryption
-let vaultsCache = [];
-let vaultKeyCache = {}; // vaultId -> CryptoKey
-let allItemsCache = []; // [{vaultId, itemId, data: {title,username,password,url,...}}]
-let cachePrimed = false; // false after a service-worker restart, until refreshAllItems runs
+let linkedAccount = null; // { serverUrl, email, displayName, token, deviceId, encryptedPrivateKey } (in storage.local)
+let token = null;         // active bearer (device token or fallback session JWT)
+let encKey = null;        // derived AES-256-GCM key (RAM + storage.session only)
+let privateKey = null;    // RSA-OAEP private key (RAM + storage.session only)
+let vaultsCache = [];     // raw vault metadata + decrypted `name`
+let vaultKeyCache = {};   // vaultId -> CryptoKey
+let allItemsCache = [];   // [{ vaultId, vaultName, itemId, version, data }]
+let cachePrimed = false;
+let pendingSSO = null;    // { token, email, displayName, encryptedPrivateKey }
+let serverMode = null;    // { url, theme, providers, passwordLogin, serverVersion, at }
+let settings = { ...DEFAULT_SETTINGS };
 
-// --- Persistence (chrome.storage.session) ---
+function isUnlocked() { return !!token && !!encKey; }
+function isLinked() { return !!(linkedAccount && linkedAccount.token && linkedAccount.email); }
+
+function normalizeServerUrl(raw) {
+  let u = (raw || '').trim();
+  if (!u) return DEFAULT_SERVER_URL;
+  if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
+  u = u.replace(/\/+$/, '');
+  if (u === LEGACY_SERVER_URL) return DEFAULT_SERVER_URL;
+  return u;
+}
+
+async function deviceLabel() {
+  try {
+    const info = await chrome.runtime.getPlatformInfo();
+    const osMap = { mac: 'macOS', win: 'Windows', linux: 'Linux', cros: 'ChromeOS', android: 'Android' };
+    return `Chrome (${osMap[info.os] || info.os})`;
+  } catch {
+    return 'Chrome';
+  }
+}
+
+// --- Persistence ---
 async function saveSession() {
   const data = { token };
   if (encKey) data.encKeyB64 = await exportKey(encKey);
   if (privateKey) data.privateKeyJwk = await exportRsaKey(privateKey);
   await chrome.storage.session.set(data);
+  await scheduleAutoLock();
+}
+
+async function saveLinkedAccount(acc) {
+  linkedAccount = acc;
+  if (acc) {
+    serverUrl = normalizeServerUrl(acc.serverUrl);
+    await chrome.storage.local.set({ linkedAccount: acc, serverUrl });
+  } else {
+    await chrome.storage.local.remove(['linkedAccount', 'vaultCache']);
+  }
 }
 
 async function restoreSession() {
-  const { serverUrl: url } = await chrome.storage.local.get('serverUrl');
-  serverUrl = url || DEFAULT_SERVER_URL;
-  const { token: t, encKeyB64, privateKeyJwk, pendingSSO: pSSO } =
-    await chrome.storage.session.get(['token', 'encKeyB64', 'privateKeyJwk', 'pendingSSO']);
-  if (t) token = t;
-  if (encKeyB64) encKey = await importKey(encKeyB64);
-  if (privateKeyJwk) privateKey = await importRsaKey(privateKeyJwk);
-  if (!pendingSSO && pSSO) pendingSSO = pSSO;
-  // Keep the cached theme available for the popup's first paint even after
-  // a service-worker restart (fetchServerMode still refetches past its TTL).
-  if (!serverMode) {
-    const { serverModeCache } = await chrome.storage.local.get('serverModeCache');
-    if (serverModeCache?.url === serverUrl) serverMode = serverModeCache;
+  const local = await chrome.storage.local.get(['serverUrl', 'linkedAccount', 'settings', 'serverModeCache']);
+  const migrated = normalizeServerUrl(local.serverUrl || local.linkedAccount?.serverUrl || DEFAULT_SERVER_URL);
+  serverUrl = migrated;
+  if (local.serverUrl === LEGACY_SERVER_URL) {
+    await chrome.storage.local.set({ serverUrl: DEFAULT_SERVER_URL });
+  }
+  if (local.linkedAccount) {
+    linkedAccount = local.linkedAccount;
+    if (linkedAccount.serverUrl === LEGACY_SERVER_URL) {
+      linkedAccount.serverUrl = DEFAULT_SERVER_URL;
+      await chrome.storage.local.set({ linkedAccount });
+    }
+  }
+  if (local.settings) {
+    settings = { ...DEFAULT_SETTINGS, ...local.settings };
+  }
+  if (!serverMode && local.serverModeCache?.url === serverUrl) {
+    serverMode = local.serverModeCache;
+  }
+
+  const sess = await chrome.storage.session.get(['token', 'encKeyB64', 'privateKeyJwk', 'pendingSSO']);
+  token = sess.token || linkedAccount?.token || null;
+  if (sess.encKeyB64 && !encKey) encKey = await importKey(sess.encKeyB64);
+  if (sess.privateKeyJwk && !privateKey) privateKey = await importRsaKey(sess.privateKeyJwk);
+  if (!pendingSSO && sess.pendingSSO) pendingSSO = sess.pendingSSO;
+}
+
+async function scheduleAutoLock() {
+  await chrome.alarms.clear(AUTOLOCK_ALARM);
+  const mins = Number(settings.autoLockMinutes);
+  if (isUnlocked() && mins > 0) {
+    await chrome.alarms.create(AUTOLOCK_ALARM, { delayInMinutes: mins });
   }
 }
 
-// --- Vault decryption key helper (handles both private and shared vaults) ---
-async function getVaultDecryptionKey(vault) {
-  if (!vault.team_id) {
-    // Private vault: use encKey derived from master password
-    return encKey;
-  }
-  // Shared vault: get vault key via API, decrypt with RSA private key
-  if (vaultKeyCache[vault.id]) {
-    return vaultKeyCache[vault.id];
-  }
-  if (!privateKey) return null;
-  const resp = await api('GET', `/api/vaults/${vault.id}/key`);
-  const vaultKeyBase64 = await decryptWithPrivateKey(privateKey, resp.encrypted_vault_key);
-  const vaultCryptoKey = await importVaultKey(vaultKeyBase64);
-  vaultKeyCache[vault.id] = vaultCryptoKey;
-  return vaultCryptoKey;
+function touchActivity() {
+  if (isUnlocked()) scheduleAutoLock().catch(() => {});
 }
 
 // --- API ---
-async function api(method, path, body) {
-  const hadToken = !!token;
-  const opts = { method, headers: {} };
-  if (token) opts.headers['Authorization'] = 'Bearer ' + token;
-  if (body) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
-  const res = await fetch(serverUrl + path, opts);
+async function api(method, path, body, { bearer, baseUrl } = {}) {
+  const auth = bearer !== undefined ? bearer : token;
+  const base = baseUrl || serverUrl;
+  const opts = { method, headers: { Accept: 'application/json' } };
+  if (auth) opts.headers['Authorization'] = 'Bearer ' + auth;
+  if (body !== undefined) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(base + path, opts);
   const data = res.status !== 204 ? await res.json().catch(() => null) : null;
-  if (res.status === 401 && hadToken) {
-    // The session JWT expired (1h): relock instead of lingering in a
-    // logged-in-but-broken state (empty popup, empty vault pickers).
-    logout();
+  if (res.status === 401 && auth) {
+    if (linkedAccount && auth === linkedAccount.token) {
+      // Device token revoked on server: unlink fully so the user re-authenticates.
+      await logout({ skipRevoke: true });
+    } else {
+      await lock();
+    }
     throw new Error('session expired');
   }
   if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
   return data;
 }
 
-// --- Server mode (public /auth/mode: theme, SSO providers, login flags) ---
-let serverMode = null; // {url, theme, providers, passwordLogin, serverVersion, at}
-const MODE_TTL_MS = 300000;
+function reportAudit(action, extra = {}) {
+  if (!token) return;
+  api('POST', '/api/audit', { action, ...extra }).catch(() => {});
+}
 
+// --- Server mode ---
 async function fetchServerMode(force = false) {
-  if (!force) {
-    if (serverMode && serverMode.url === serverUrl && Date.now() - serverMode.at < MODE_TTL_MS) {
-      return serverMode;
-    }
-    const { serverModeCache } = await chrome.storage.local.get('serverModeCache');
-    if (serverModeCache && serverModeCache.url === serverUrl && Date.now() - serverModeCache.at < MODE_TTL_MS) {
-      serverMode = serverModeCache;
-      return serverMode;
-    }
+  if (!force && serverMode && serverMode.url === serverUrl && Date.now() - serverMode.at < MODE_TTL_MS) {
+    return serverMode;
   }
   try {
-    const res = await fetch(serverUrl + '/auth/mode');
+    const res = await fetch(serverUrl + '/auth/mode', { headers: { Accept: 'application/json' } });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const m = await res.json();
     serverMode = {
@@ -299,20 +361,154 @@ async function fetchServerMode(force = false) {
       at: Date.now(),
     };
     await chrome.storage.local.set({ serverModeCache: serverMode });
-  } catch {
-    // Server unreachable: keep whatever we had (possibly null) so the popup
-    // can fall back to the email form.
-  }
+  } catch { /* keep cached or null */ }
   return serverMode;
 }
 
-// --- SSO login (OIDC through the server, token via chromiumapp.org) ---
-// The server's /auth/sso/:provider/start accepts an ext_redirect pointing at
-// chrome.identity's dedicated redirect origin; the callback 302s there with
-// the session token in the URL fragment. The master password is still asked
-// afterwards (ssoUnlock) — it is the only thing that can decrypt the keys.
-let pendingSSO = null; // {token, email, encryptedPrivateKey}
+// --- Vault cache (ciphertext-only in chrome.storage.local) ---
+async function getVaultDecryptionKey(vault, wrappedKeyOverride) {
+  if (!vault.team_id) return encKey;
+  if (vaultKeyCache[vault.id]) return vaultKeyCache[vault.id];
+  if (!privateKey) return null;
+  let encVaultKey = wrappedKeyOverride || vault.encrypted_vault_key;
+  if (!encVaultKey) {
+    const resp = await api('GET', `/api/vaults/${vault.id}/key`);
+    encVaultKey = resp.encrypted_vault_key;
+  }
+  const b64 = await decryptWithPrivateKey(privateKey, encVaultKey);
+  const key = await importVaultKey(b64);
+  vaultKeyCache[vault.id] = key;
+  return key;
+}
 
+async function hydrateFromEncryptedCache(cache) {
+  if (!cache || !encKey) return false;
+  vaultKeyCache = {};
+  vaultsCache = [];
+  allItemsCache = [];
+  const namesById = {};
+  for (const v of cache.vaults || []) {
+    try {
+      const key = await getVaultDecryptionKey(v, v.encrypted_vault_key);
+      if (!key) continue;
+      let name = 'Bóveda';
+      try { name = await decryptData(key, v.name_encrypted); } catch {}
+      namesById[v.id] = name;
+      vaultsCache.push({ id: v.id, name_encrypted: v.name_encrypted, team_id: v.team_id || null, name });
+    } catch {}
+  }
+  for (const item of cache.items || []) {
+    const ownerVault = vaultsCache.find(v => v.id === item.vault_id);
+    if (!ownerVault) continue;
+    const key = ownerVault.team_id ? vaultKeyCache[item.vault_id] : encKey;
+    if (!key) continue;
+    try {
+      const data = JSON.parse(await decryptData(key, item.data_encrypted));
+      allItemsCache.push({
+        vaultId: item.vault_id,
+        vaultName: namesById[item.vault_id] || '',
+        itemId: item.id,
+        version: item.version || 1,
+        data,
+      });
+    } catch {}
+  }
+  sortItems();
+  cachePrimed = true;
+  await updateActiveBadge();
+  return true;
+}
+
+function sortItems() {
+  allItemsCache.sort((a, b) => {
+    const fa = a.data?.favorite ? 1 : 0;
+    const fb = b.data?.favorite ? 1 : 0;
+    if (fa !== fb) return fb - fa;
+    return (a.data?.title || '').localeCompare(b.data?.title || '', undefined, { sensitivity: 'base' });
+  });
+}
+
+async function refreshAllItems() {
+  if (!isUnlocked()) return;
+  const rawVaults = (await api('GET', '/api/vaults')) || [];
+  const cachedVaults = [];
+  const cachedItems = [];
+  const nextVaults = [];
+  const nextItems = [];
+  vaultKeyCache = {};
+
+  for (const vault of rawVaults) {
+    let wrappedKey = null;
+    let key;
+    try {
+      if (vault.team_id) {
+        const resp = await api('GET', `/api/vaults/${vault.id}/key`);
+        wrappedKey = resp.encrypted_vault_key;
+        key = await getVaultDecryptionKey(vault, wrappedKey);
+      } else {
+        key = encKey;
+      }
+    } catch { continue; }
+    if (!key) continue;
+
+    let name = 'Bóveda';
+    try { name = await decryptData(key, vault.name_encrypted); } catch {}
+    nextVaults.push({ id: vault.id, name_encrypted: vault.name_encrypted, team_id: vault.team_id || null, name });
+    cachedVaults.push({ id: vault.id, name_encrypted: vault.name_encrypted, team_id: vault.team_id || null, encrypted_vault_key: wrappedKey });
+
+    const items = (await api('GET', `/api/vaults/${vault.id}/items`)) || [];
+    for (const item of items) {
+      cachedItems.push({ id: item.id, vault_id: vault.id, data_encrypted: item.data_encrypted, version: item.version || 1 });
+      try {
+        const data = JSON.parse(await decryptData(key, item.data_encrypted));
+        nextItems.push({ vaultId: vault.id, vaultName: name, itemId: item.id, version: item.version || 1, data });
+      } catch {}
+    }
+  }
+
+  vaultsCache = nextVaults;
+  allItemsCache = nextItems;
+  sortItems();
+  cachePrimed = true;
+
+  await chrome.storage.local.set({
+    vaultCache: {
+      fetchedAt: Date.now(),
+      email: linkedAccount?.email || '',
+      encryptedPrivateKey: linkedAccount?.encryptedPrivateKey || '',
+      vaults: cachedVaults,
+      items: cachedItems,
+    },
+  });
+  await updateActiveBadge();
+  await rebuildContextMenus();
+}
+
+async function ensureItemsCache() {
+  if (!isUnlocked() || cachePrimed) return;
+  const { vaultCache } = await chrome.storage.local.get('vaultCache');
+  if (vaultCache) {
+    await hydrateFromEncryptedCache(vaultCache);
+    // Refresh in background if older than 2 minutes.
+    if (Date.now() - (vaultCache.fetchedAt || 0) > 120000) {
+      refreshAllItems().catch(() => {});
+    }
+  } else {
+    await refreshAllItems();
+  }
+}
+
+// --- Mint persistent device token so session doesn't expire every hour ---
+async function mintDeviceToken(bearerJwt, baseUrl) {
+  try {
+    const name = await deviceLabel();
+    const dev = await api('POST', '/api/devices', { name }, { bearer: bearerJwt, baseUrl });
+    if (dev?.token) return { deviceId: dev.id, token: dev.token };
+  } catch { /* older server without device tokens: stay on JWT */ }
+  return null;
+}
+
+// --- Auth ---
 async function ssoStart(providerId) {
   const redirectUri = chrome.identity.getRedirectURL('sso');
   const startUrl = serverUrl + '/auth/sso/' + encodeURIComponent(providerId) +
@@ -322,72 +518,159 @@ async function ssoStart(providerId) {
   if (!m) return { cancelled: true };
   const ssoToken = decodeURIComponent(m[1]);
 
-  const res = await fetch(serverUrl + '/api/auth/session', {
-    headers: { Authorization: 'Bearer ' + ssoToken },
-  });
-  if (!res.ok) return { error: 'HTTP ' + res.status };
-  const session = await res.json();
+  const session = await api('GET', '/api/auth/session', undefined, { bearer: ssoToken });
   if (!session.encryption_setup) {
-    // First login ever: the master password is created in the web app.
     return { needsSetup: true, email: session.email };
   }
+  const activeJwt = session.token || ssoToken;
+  const minted = await mintDeviceToken(activeJwt, serverUrl);
   pendingSSO = {
-    token: session.token || ssoToken,
+    token: minted?.token || activeJwt,
+    deviceId: minted?.deviceId || null,
+    isDeviceToken: !!minted,
     email: session.email,
+    displayName: session.display_name || '',
     encryptedPrivateKey: session.encrypted_private_key,
   };
   await chrome.storage.session.set({ pendingSSO });
   return { email: session.email };
 }
 
-async function ssoUnlock(password) {
-  if (!pendingSSO) {
-    const { pendingSSO: stored } = await chrome.storage.session.get('pendingSSO');
-    pendingSSO = stored || null;
+async function unlockWithPassword(password) {
+  // Works for: (1) pending SSO login, or (2) already-linked locked extension.
+  if (pendingSSO) {
+    const key = await deriveKey(password, pendingSSO.email);
+    let priv;
+    try { priv = await decryptPrivateKey(key, pendingSSO.encryptedPrivateKey); }
+    catch { return { wrongPassword: true }; }
+
+    token = pendingSSO.token;
+    encKey = key;
+    privateKey = priv;
+    if (pendingSSO.isDeviceToken) {
+      await saveLinkedAccount({
+        serverUrl,
+        email: pendingSSO.email,
+        displayName: pendingSSO.displayName,
+        token: pendingSSO.token,
+        deviceId: pendingSSO.deviceId,
+        encryptedPrivateKey: pendingSSO.encryptedPrivateKey,
+      });
+    }
+    pendingSSO = null;
+    await chrome.storage.session.remove('pendingSSO');
+    await saveSession();
+    await refreshAllItems();
+    return { ok: true };
   }
-  if (!pendingSSO) return { error: 'No pending SSO session' };
-  const key = await deriveKey(password, pendingSSO.email);
+
+  if (!isLinked()) return { error: 'No linked account' };
+  let encPriv = linkedAccount.encryptedPrivateKey;
+  let email = linkedAccount.email;
+  let onlineSession = null;
+  if (!encPriv) {
+    onlineSession = await api('GET', '/api/auth/session', undefined, { bearer: linkedAccount.token });
+    encPriv = onlineSession.encrypted_private_key;
+    email = onlineSession.email || email;
+  }
+  const key = await deriveKey(password, email);
   let priv;
-  try {
-    // AES-GCM authentication fails on a wrong master password.
-    priv = await decryptPrivateKey(key, pendingSSO.encryptedPrivateKey);
-  } catch {
-    return { wrongPassword: true };
-  }
-  token = pendingSSO.token;
+  try { priv = await decryptPrivateKey(key, encPriv); }
+  catch { return { wrongPassword: true }; }
+
+  token = linkedAccount.token;
   encKey = key;
   privateKey = priv;
-  vaultKeyCache = {};
-  pendingSSO = null;
-  await chrome.storage.session.remove('pendingSSO');
-  await saveSession();
-  await refreshAllItems();
-  return { ok: true };
-}
-
-// --- Auth ---
-async function login(email, password) {
-  const client = srpLogin(email, password);
-  const step1 = await api('POST', '/auth/login/step1', { email, client_public: client.credentials });
-  const result = client.generate(step1.server_public);
-  const step2 = await api('POST', '/auth/login/step2', { session_id: step1.session_id, client_proof: result.proof });
-  if (!result.verify(step2.server_proof)) throw new Error('Server verification failed');
-  token = step2.token;
-  encKey = await deriveKey(password, email);
-
-  // Decrypt RSA private key for shared vault access
-  if (step2.encrypted_private_key) {
-    privateKey = await decryptPrivateKey(encKey, step2.encrypted_private_key);
+  if (onlineSession && onlineSession.encrypted_private_key !== linkedAccount.encryptedPrivateKey) {
+    await saveLinkedAccount({ ...linkedAccount, email, encryptedPrivateKey: encPriv });
   }
+  await saveSession();
 
-  vaultKeyCache = {};
+  const { vaultCache } = await chrome.storage.local.get('vaultCache');
+  if (vaultCache) {
+    await hydrateFromEncryptedCache(vaultCache);
+    refreshAllItems().catch(() => {});
+  } else {
+    await refreshAllItems();
+  }
+  return { ok: true };
+}
+
+async function loginSRP(email, password) {
+  const client = srpLogin(email, password);
+  const step1 = await api('POST', '/auth/login/step1', { email, client_public: client.credentials }, { bearer: null });
+  const result = client.generate(step1.server_public);
+  const step2 = await api('POST', '/auth/login/step2', { session_id: step1.session_id, client_proof: result.proof }, { bearer: null });
+  if (!result.verify(step2.server_proof)) throw new Error('Server verification failed');
+
+  const key = await deriveKey(password, email);
+  let priv = null;
+  if (step2.encrypted_private_key) {
+    priv = await decryptPrivateKey(key, step2.encrypted_private_key);
+  }
+  const minted = await mintDeviceToken(step2.token, serverUrl);
+  token = minted?.token || step2.token;
+  encKey = key;
+  privateKey = priv;
+  if (minted && step2.encrypted_private_key) {
+    await saveLinkedAccount({
+      serverUrl,
+      email,
+      displayName: '',
+      token: minted.token,
+      deviceId: minted.deviceId,
+      encryptedPrivateKey: step2.encrypted_private_key,
+    });
+  }
   await saveSession();
   await refreshAllItems();
   return { ok: true };
 }
 
-function logout() {
-  token = null;
+function parsePairingPayload(raw) {
+  const compact = (raw || '').replace(/\s+/g, '');
+  if (!compact) throw new Error('Empty code');
+  if (/^mpd_[0-9a-f-]{36}_[A-Za-z0-9_-]+$/i.test(compact)) {
+    return { token: compact, serverUrl: null };
+  }
+  let b64 = compact.replace(/-/g, '+').replace(/_/g, '/');
+  while (b64.length % 4) b64 += '=';
+  const obj = JSON.parse(atob(b64));
+  if (obj.v !== 1 || !obj.srv || !obj.tok) throw new Error('Invalid pairing code');
+  return { serverUrl: normalizeServerUrl(obj.srv), email: obj.email || '', token: obj.tok };
+}
+
+async function linkWithCode(rawCode, password, fallbackServerUrl) {
+  const parsed = parsePairingPayload(rawCode);
+  const srv = normalizeServerUrl(parsed.serverUrl || fallbackServerUrl || serverUrl);
+  const session = await api('GET', '/api/auth/session', undefined, { bearer: parsed.token, baseUrl: srv });
+  if (!session.encryption_setup || !session.encrypted_private_key) {
+    return { needsSetup: true, email: session.email };
+  }
+  const key = await deriveKey(password, session.email);
+  let priv;
+  try { priv = await decryptPrivateKey(key, session.encrypted_private_key); }
+  catch { return { wrongPassword: true }; }
+
+  serverUrl = srv;
+  token = parsed.token;
+  encKey = key;
+  privateKey = priv;
+  await saveLinkedAccount({
+    serverUrl: srv,
+    email: session.email,
+    displayName: session.display_name || '',
+    token: parsed.token,
+    deviceId: null,
+    encryptedPrivateKey: session.encrypted_private_key,
+  });
+  await saveSession();
+  await fetchServerMode(true);
+  await refreshAllItems();
+  return { ok: true };
+}
+
+async function lock() {
   encKey = null;
   privateKey = null;
   vaultsCache = [];
@@ -395,101 +678,154 @@ function logout() {
   allItemsCache = [];
   cachePrimed = false;
   pendingSSO = null;
-  chrome.storage.session.clear();
+  token = linkedAccount?.token || null;
+  await chrome.alarms.clear(AUTOLOCK_ALARM);
+  await chrome.storage.session.clear();
+  await updateActiveBadge();
+  await rebuildContextMenus();
 }
 
-function isLoggedIn() {
-  return !!token && !!encKey;
-}
-
-// --- Items cache ---
-async function refreshAllItems() {
-  if (!isLoggedIn()) return;
-  cachePrimed = true;
-  vaultsCache = (await api('GET', '/api/vaults')) || [];
-  allItemsCache = [];
-  for (const vault of vaultsCache) {
-    let key;
+async function logout({ skipRevoke = false } = {}) {
+  if (!skipRevoke && linkedAccount?.deviceId && linkedAccount?.token) {
     try {
-      key = await getVaultDecryptionKey(vault);
-    } catch {
-      continue; // skip vaults we can't decrypt (e.g. missing private key)
-    }
-    if (!key) continue;
-
-    const items = (await api('GET', `/api/vaults/${vault.id}/items`)) || [];
-    for (const item of items) {
-      try {
-        const json = await decryptData(key, item.data_encrypted);
-        const data = JSON.parse(json);
-        allItemsCache.push({
-          vaultId: vault.id,
-          itemId: item.id,
-          version: item.version,
-          data,
-        });
-      } catch {}
-    }
+      await fetch(`${linkedAccount.serverUrl}/api/devices/${encodeURIComponent(linkedAccount.deviceId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer ' + linkedAccount.token },
+      });
+    } catch { /* best effort */ }
   }
+  await saveLinkedAccount(null);
+  token = null;
+  await lock();
 }
 
-// --- URL matching (registrable-domain / eTLD+1, anti-phishing) ---
-// A saved item matches the current page ONLY if both URLs share the
-// same registrable domain. No substring comparison, no title-based
-// heuristics. Items without a URL never match a site (they only show
-// up under "all items" search).
+// --- Matching ---
 function matchItems(url) {
-  if (!url) return [];
+  if (!url || !isUnlocked()) return [];
   return allItemsCache.filter(item => {
-    const itemUrl = item.data.url || '';
+    const type = item.data?.type || 'login';
+    if (type !== 'login') return false;
+    const itemUrl = item.data?.url || '';
     if (!itemUrl) return false;
-    return domainsMatch(url, itemUrl);
+    return domainsMatchItem(url, itemUrl);
   });
 }
 
-// --- Save new item ---
+function cardItems() {
+  if (!isUnlocked()) return [];
+  return allItemsCache.filter(item => item.data?.type === 'card');
+}
+
+function itemSummary(item) {
+  const d = item.data || {};
+  return {
+    itemId: item.itemId,
+    vaultId: item.vaultId,
+    vaultName: item.vaultName || '',
+    type: d.type || 'login',
+    title: d.title || '',
+    username: d.username || '',
+    url: d.url || '',
+    icon: d.icon || '',
+    hasPassword: !!d.password,
+    hasTotp: !!extractTotpConfig(d),
+    hasPasskey: !!(d.passkey && d.passkey.rpId),
+    favorite: !!d.favorite,
+  };
+}
+
+function cardSummary(item) {
+  const d = item.data || {};
+  const digits = (d.card_number || '').replace(/\D/g, '');
+  return {
+    itemId: item.itemId,
+    title: d.title || d.card_brand || 'Tarjeta',
+    cardHolder: d.card_holder || '',
+    brand: d.card_brand || '',
+    last4: digits.slice(-4),
+    exp: d.card_exp || '',
+  };
+}
+
+// --- CRUD ---
+async function persistLocalCacheEntry(updater) {
+  const { vaultCache } = await chrome.storage.local.get('vaultCache');
+  if (!vaultCache) return;
+  updater(vaultCache);
+  vaultCache.fetchedAt = Date.now();
+  await chrome.storage.local.set({ vaultCache });
+}
+
 async function saveNewItem(vaultId, data) {
-  if (!isLoggedIn()) throw new Error('Not logged in');
-  const vault = vaultsCache.find(v => v.id === vaultId);
+  if (!isUnlocked()) throw new Error('Not unlocked');
+  await ensureItemsCache();
+  const vault = vaultsCache.find(v => v.id === vaultId) || vaultsCache.find(v => !v.team_id) || vaultsCache[0];
   if (!vault) throw new Error('Vault not found');
   const key = await getVaultDecryptionKey(vault);
   if (!key) throw new Error('Cannot decrypt vault key');
-  const json = JSON.stringify(data);
-  const dataEnc = await encryptData(key, json);
-  const newItem = await api('POST', `/api/vaults/${vaultId}/items`, { data_encrypted: dataEnc });
-  // Add to cache
-  allItemsCache.push({ vaultId, itemId: newItem?.id, version: newItem?.version, data });
-  return newItem;
-}
-
-// Change just the password of a cached item (used by the "update password?"
-// banner after the user submits new credentials for a site we already know).
-async function updateItemPassword(itemId, password) {
-  const item = allItemsCache.find(i => i.itemId === itemId);
-  if (!item) return { error: 'Item not found' };
-  const vault = vaultsCache.find(v => v.id === item.vaultId);
-  if (!vault) return { error: 'Vault not found' };
-  const key = await getVaultDecryptionKey(vault);
-  if (!key) return { error: 'Cannot decrypt vault key' };
-  const data = { ...item.data, password, pwChangedAt: Date.now() };
-  const updated = await api('PUT', `/api/vaults/${item.vaultId}/items/${itemId}`, {
-    data_encrypted: await encryptData(key, JSON.stringify(data)),
-    version: item.version,
+  const dataEnc = await encryptData(key, JSON.stringify(data));
+  const created = await api('POST', `/api/vaults/${vault.id}/items`, { data_encrypted: dataEnc });
+  const entry = {
+    vaultId: vault.id,
+    vaultName: vault.name,
+    itemId: created?.id,
+    version: created?.version || 1,
+    data,
+  };
+  allItemsCache.push(entry);
+  sortItems();
+  await persistLocalCacheEntry(c => {
+    c.items = [...(c.items || []), { id: entry.itemId, vault_id: vault.id, data_encrypted: dataEnc, version: entry.version }];
   });
-  item.data = data;
-  item.version = updated?.version ?? item.version + 1;
-  return { ok: true, updated: true };
+  await updateActiveBadge();
+  return entry;
 }
 
-// --- Pending save (credentials captured at submit time) ---
-// The content script stages what the user submitted; the banner that offers
-// to save is shown AFTER the page settles — usually in the next document,
-// because logins navigate. Staged entries live in chrome.storage.session
-// (memory-only, survives service-worker restarts) keyed by tab id, and the
-// password never travels back to any page: checkPendingSave returns display
-// metadata only, and the commit happens entirely in this worker.
-const PENDING_TTL_MS = 60000;
+async function updateItem(itemId, nextData) {
+  if (!isUnlocked()) throw new Error('Not unlocked');
+  await ensureItemsCache();
+  const item = allItemsCache.find(i => i.itemId === itemId);
+  if (!item) throw new Error('Item not found');
+  const vault = vaultsCache.find(v => v.id === item.vaultId);
+  if (!vault) throw new Error('Vault not found');
+  const key = await getVaultDecryptionKey(vault);
+  if (!key) throw new Error('Cannot decrypt vault key');
+  const merged = { ...item.data, ...nextData };
+  if ((merged.type || 'login') === 'login' && merged.password && merged.password !== item.data?.password) {
+    merged.pwChangedAt = Date.now();
+  }
+  const dataEnc = await encryptData(key, JSON.stringify(merged));
+  const updated = await api('PUT', `/api/vaults/${item.vaultId}/items/${itemId}`, {
+    data_encrypted: dataEnc,
+    version: item.version || 1,
+  });
+  item.data = merged;
+  item.version = updated?.version ?? (item.version || 1) + 1;
+  sortItems();
+  await persistLocalCacheEntry(c => {
+    const idx = (c.items || []).findIndex(x => x.id === itemId);
+    if (idx >= 0) c.items[idx] = { ...c.items[idx], data_encrypted: dataEnc, version: item.version };
+  });
+  await updateActiveBadge();
+  return item;
+}
 
+async function deleteItem(itemId) {
+  if (!isUnlocked()) throw new Error('Not unlocked');
+  await ensureItemsCache();
+  const idx = allItemsCache.findIndex(i => i.itemId === itemId);
+  if (idx < 0) throw new Error('Item not found');
+  const item = allItemsCache[idx];
+  await api('DELETE', `/api/vaults/${item.vaultId}/items/${itemId}`);
+  allItemsCache.splice(idx, 1);
+  await persistLocalCacheEntry(c => {
+    c.items = (c.items || []).filter(x => x.id !== itemId);
+  });
+  await updateActiveBadge();
+  return { ok: true };
+}
+
+// --- Pending save (credentials captured on submit) ---
 async function getPendingSaves() {
   const { pendingSaves } = await chrome.storage.session.get('pendingSaves');
   return pendingSaves || {};
@@ -498,19 +834,26 @@ async function setPendingSaves(p) {
   await chrome.storage.session.set({ pendingSaves: p });
 }
 
+function isDomainNeverSave(url) {
+  const reg = registrableDomain((() => { try { return new URL(url).hostname; } catch { return ''; } })());
+  if (!reg) return false;
+  return (settings.neverSaveDomains || []).includes(reg);
+}
+
 async function stagePendingSave(msg, sender) {
   const tabId = sender?.tab?.id;
-  if (tabId == null || !isLoggedIn()) return { ok: false };
+  const origin = senderOrigin(sender);
+  if (tabId == null || !origin || !isUnlocked()) return { ok: false };
+  if (sameServerOrigin(origin, serverUrl) || isDomainNeverSave(origin)) return { ok: false };
   const username = (msg.username || '').trim();
   const password = msg.password || '';
   if (!password) return { ok: false };
   await ensureItemsCache();
 
+  const pageUrl = sender.url || origin;
   const pending = await getPendingSaves();
-  const matches = matchItems(msg.url);
-  const exact = matches.find(i => (i.data.username || '') === username && i.data.password === password);
-  if (exact) {
-    // Already stored as-is — nothing to offer.
+  const matches = matchItems(pageUrl);
+  if (matches.some(i => (i.data.username || '') === username && i.data.password === password)) {
     delete pending[tabId];
     await setPendingSaves(pending);
     return { ok: true, known: true };
@@ -522,8 +865,8 @@ async function stagePendingSave(msg, sender) {
   pending[tabId] = {
     username,
     password,
-    url: msg.url || '',
-    site: msg.site || '',
+    url: origin,
+    site: msg.site || registrableDomain(new URL(origin).hostname),
     at: Date.now(),
     kind: updatable ? 'update' : 'new',
     itemId: updatable?.itemId || null,
@@ -539,22 +882,27 @@ async function checkPendingSave(sender) {
   const pending = await getPendingSaves();
   const p = pending[tabId];
   if (!p) return {};
-  if (Date.now() - p.at > PENDING_TTL_MS || !isLoggedIn()) {
+  if (Date.now() - p.at > PENDING_TTL_MS || !isUnlocked() || isDomainNeverSave(p.url)) {
     delete pending[tabId];
     await setPendingSaves(pending);
     return {};
   }
-  // Only offer on pages of the same registrable domain: the banner lives in
-  // the page's DOM, so showing it after a cross-site redirect would leak the
-  // username to an unrelated site.
   if (!domainsMatch(sender.url || '', p.url)) return {};
   return { pending: { kind: p.kind, username: p.username, title: p.title, site: p.site } };
 }
 
-async function dismissPendingSave(sender) {
+async function dismissPendingSave(sender, { never = false } = {}) {
   const tabId = sender?.tab?.id;
   if (tabId == null) return { ok: true };
   const pending = await getPendingSaves();
+  const p = pending[tabId];
+  if (never && p?.url) {
+    const reg = registrableDomain((() => { try { return new URL(p.url).hostname; } catch { return ''; } })());
+    if (reg && !(settings.neverSaveDomains || []).includes(reg)) {
+      settings.neverSaveDomains = [...(settings.neverSaveDomains || []), reg];
+      await chrome.storage.local.set({ settings });
+    }
+  }
   delete pending[tabId];
   await setPendingSaves(pending);
   return { ok: true };
@@ -565,24 +913,23 @@ async function commitPendingSave(msg, sender) {
   const pending = await getPendingSaves();
   const p = tabId != null ? pending[tabId] : null;
   if (!p) return { error: 'Nothing to save' };
-  if (!isLoggedIn()) return { error: 'Not logged in' };
+  if (!isUnlocked()) return { error: 'Locked' };
   await ensureItemsCache();
   delete pending[tabId];
   await setPendingSaves(pending);
 
   if (p.kind === 'update' && p.itemId) {
-    return updateItemPassword(p.itemId, p.password);
+    await updateItem(p.itemId, { password: p.password, pwChangedAt: Date.now() });
+    return { ok: true, updated: true };
   }
   const vaultId = msg.vaultId || (vaultsCache.find(v => !v.team_id) || vaultsCache[0])?.id;
   if (!vaultId) return { error: 'No vault available' };
-  let urlOrigin = p.url;
-  try { urlOrigin = new URL(p.url).origin; } catch {}
   await saveNewItem(vaultId, {
     type: 'login',
-    title: p.site || urlOrigin,
-    username: p.username,
+    title: (msg.title || '').trim() || p.site || p.url,
+    username: (msg.username !== undefined ? msg.username : p.username).trim(),
     password: p.password,
-    url: urlOrigin,
+    url: p.url,
     notes: '',
     pwChangedAt: Date.now(),
   });
@@ -598,67 +945,39 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 
 // --- Passkeys (WebAuthn provider) ---
-// The relay content script forwards intercepted navigator.credentials
-// calls here. The ORIGIN IS NEVER TAKEN FROM THE MESSAGE: it comes from
-// chrome.runtime's `sender`, so a page cannot impersonate another site.
-// clientDataJSON is also built here, from that trusted origin.
-
 function senderOrigin(sender) {
-  const raw = sender?.origin || (sender?.url ? new URL(sender.url).origin : '');
-  if (!/^https?:\/\//.test(raw)) return null;
-  return raw;
+  try {
+    const raw = sender?.origin && sender.origin !== 'null'
+      ? sender.origin
+      : (sender?.url ? new URL(sender.url).origin : '');
+    if (!/^https?:\/\//.test(raw)) return null;
+    return raw;
+  } catch { return null; }
 }
 
-// MV3 kills the service worker after ~30s idle; the session keys survive in
-// chrome.storage.session but the decrypted caches don't. Re-prime on demand
-// so the popup/dropdown never show an empty vault after a worker restart.
-async function ensureItemsCache() {
-  if (isLoggedIn() && !cachePrimed) await refreshAllItems();
-}
-
-// Vault list with names decrypted for display. The raw cache only has
-// name_encrypted, which is useless to the popup/banner UIs.
-async function vaultsWithNames() {
-  await ensureItemsCache();
-  const out = [];
-  for (const v of vaultsCache) {
-    let name = 'Vault';
-    try {
-      const key = await getVaultDecryptionKey(v);
-      if (key) name = await decryptData(key, v.name_encrypted);
-    } catch {}
-    out.push({ id: v.id, name, team_id: v.team_id || null });
-  }
-  return out;
+function isExtensionPage(sender) {
+  return !!(sender?.url && sender.url.startsWith(chrome.runtime.getURL('')));
 }
 
 function passkeyItemsFor(rpId) {
   return allItemsCache.filter(it => it.data?.passkey?.rpId === rpId && it.data.passkey.privateKey);
 }
-
-// Resolve and validate the RP ID for a request coming from `origin`.
 function resolveRpId(origin, requested) {
   const hostname = new URL(origin).hostname;
   const rpId = requested || hostname;
   return rpIdValidFor(hostname, rpId) ? rpId : null;
 }
-
 function clientDataFor(type, challengeB64, origin) {
-  // Serialized field order follows the WebAuthn "limited verification
-  // algorithm" prefix convention (type, challenge, origin, crossOrigin).
   return JSON.stringify({ type, challenge: challengeB64, origin, crossOrigin: false });
 }
 
-// List usable passkeys for an rpId (optionally restricted to the RP's
-// allowCredentials list). Returns display metadata only — no key material.
 async function passkeyCandidates(msg, sender) {
   const origin = senderOrigin(sender);
   if (!origin) return { error: 'bad-origin' };
-  if (!isLoggedIn()) return { locked: true, items: [] };
+  if (!isUnlocked()) return { locked: true, items: [] };
   await ensureItemsCache();
   const rpId = resolveRpId(origin, msg.rpId);
   if (!rpId) return { securityError: true };
-
   let items = passkeyItemsFor(rpId);
   const allow = msg.allowCredentialIds || [];
   if (allow.length) items = items.filter(it => allow.includes(it.data.passkey.credentialId));
@@ -673,19 +992,16 @@ async function passkeyCandidates(msg, sender) {
   };
 }
 
-// Create a passkey: generate P-256, store it inside an encrypted item,
-// return the WebAuthn registration response pieces.
 async function passkeyRegister(msg, sender) {
   const origin = senderOrigin(sender);
   if (!origin) return { error: 'bad-origin' };
-  if (!isLoggedIn()) return { locked: true };
+  if (!isUnlocked()) return { locked: true };
   await ensureItemsCache();
   const rpId = resolveRpId(origin, msg.rpId);
   if (!rpId) return { securityError: true };
 
-  // excludeCredentials: the RP says "this user already has one here".
   const existing = passkeyItemsFor(rpId);
-  const excluded = (msg.excludeCredentialIds || []);
+  const excluded = msg.excludeCredentialIds || [];
   if (existing.some(it => excluded.includes(it.data.passkey.credentialId))) {
     return { excluded: true };
   }
@@ -693,7 +1009,6 @@ async function passkeyRegister(msg, sender) {
   const { privateKeyJwk, x, y } = await generatePasskeyKeypair();
   const credentialId = randomCredentialId();
   const credentialIdB64 = b64urlEncode(credentialId);
-
   const passkey = {
     rpId,
     credentialId: credentialIdB64,
@@ -705,24 +1020,14 @@ async function passkeyRegister(msg, sender) {
     createdAt: Date.now(),
   };
 
-  // Same rpId + same userHandle -> the RP is re-registering that account:
-  // replace the stored passkey instead of piling up duplicates.
-  const replaceable = existing.find(it =>
-    it.data.passkey.userHandle === passkey.userHandle);
+  const replaceable = existing.find(it => it.data.passkey.userHandle === passkey.userHandle);
   if (replaceable) {
-    const vault = vaultsCache.find(v => v.id === replaceable.vaultId);
-    const key = await getVaultDecryptionKey(vault);
-    const data = { ...replaceable.data, username: replaceable.data.username || passkey.userName, passkey };
-    await api('PUT', `/api/vaults/${replaceable.vaultId}/items/${replaceable.itemId}`, {
-      data_encrypted: await encryptData(key, JSON.stringify(data)),
-      version: replaceable.version,
+    await updateItem(replaceable.itemId, {
+      username: replaceable.data.username || passkey.userName,
+      passkey,
     });
-    await refreshAllItems();
   } else {
-    const vaultId = msg.vaultId ||
-      (vaultsCache.find(v => !v.team_id) || vaultsCache[0])?.id;
-    if (!vaultId) return { error: 'No vault available' };
-    await saveNewItem(vaultId, {
+    await saveNewItem(msg.vaultId, {
       type: 'login',
       title: msg.rpName || rpId,
       username: passkey.userName,
@@ -736,8 +1041,8 @@ async function passkeyRegister(msg, sender) {
   const authData = buildAuthData(
     await sha256(rpId),
     FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS | FLAG_AT,
-    buildAttestedCredentialData(credentialId, coseEc2Key(x, y)));
-
+    buildAttestedCredentialData(credentialId, coseEc2Key(x, y))
+  );
   return {
     ok: true,
     rpId,
@@ -751,23 +1056,19 @@ async function passkeyRegister(msg, sender) {
   };
 }
 
-// Sign an assertion with a stored passkey the user picked in the relay UI.
 async function passkeyAssert(msg, sender) {
   const origin = senderOrigin(sender);
   if (!origin) return { error: 'bad-origin' };
-  if (!isLoggedIn()) return { locked: true };
+  if (!isUnlocked()) return { locked: true };
   await ensureItemsCache();
   const rpId = resolveRpId(origin, msg.rpId);
   if (!rpId) return { securityError: true };
-
   const item = allItemsCache.find(it => it.itemId === msg.itemId);
   const pk = item?.data?.passkey;
   if (!pk || pk.rpId !== rpId) return { error: 'Passkey not found' };
-
   const clientDataJSON = clientDataFor('webauthn.get', msg.challenge, origin);
   const authData = buildAuthData(await sha256(rpId), FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS);
   const signature = await signAssertion(pk.privateKey, authData, await sha256(clientDataJSON));
-
   return {
     ok: true,
     credentialId: pk.credentialId,
@@ -778,68 +1079,317 @@ async function passkeyAssert(msg, sender) {
   };
 }
 
+// --- Badge & Context menus ---
+async function updateBadgeForTab(tab) {
+  if (!tab?.id) return;
+  try {
+    if (!isUnlocked() || !tab.url || !/^https?:\/\//.test(tab.url) || sameServerOrigin(tab.url, serverUrl)) {
+      await chrome.action.setBadgeText({ tabId: tab.id, text: '' });
+      return;
+    }
+    await ensureItemsCache();
+    const count = matchItems(tab.url).length;
+    await chrome.action.setBadgeText({ tabId: tab.id, text: count > 0 ? String(Math.min(count, 99)) : '' });
+    const isOrange = serverMode?.theme !== 'light';
+    await chrome.action.setBadgeBackgroundColor({ tabId: tab.id, color: isOrange ? '#F16E00' : '#0D9373' });
+    if (chrome.action.setBadgeTextColor) {
+      await chrome.action.setBadgeTextColor({ tabId: tab.id, color: isOrange ? '#000000' : '#FFFFFF' });
+    }
+  } catch { /* tab closed */ }
+}
+
+async function updateActiveBadge() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab) await updateBadgeForTab(tab);
+  } catch {}
+}
+
+chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+  await restoreSession();
+  try { await updateBadgeForTab(await chrome.tabs.get(tabId)); } catch {}
+});
+
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (changeInfo.status === 'complete' || changeInfo.url) {
+    await restoreSession();
+    await updateBadgeForTab(tab);
+  }
+});
+
+async function rebuildContextMenus() {
+  try {
+    await chrome.contextMenus.removeAll();
+    const es = !(chrome.i18n?.getUILanguage?.() || 'es').toLowerCase().startsWith('en');
+    chrome.contextMenus.create({
+      id: 'sesamo-root',
+      title: 'Sésamo',
+      contexts: ['editable', 'page'],
+    });
+    chrome.contextMenus.create({
+      id: 'sesamo-fill',
+      parentId: 'sesamo-root',
+      title: es ? 'Autocompletar en esta página' : 'Autofill this page',
+      contexts: ['editable', 'page'],
+    });
+    chrome.contextMenus.create({
+      id: 'sesamo-gen',
+      parentId: 'sesamo-root',
+      title: es ? 'Generar contraseña segura' : 'Generate strong password',
+      contexts: ['editable'],
+    });
+    if (isUnlocked()) {
+      chrome.contextMenus.create({
+        id: 'sesamo-lock',
+        parentId: 'sesamo-root',
+        title: es ? 'Bloquear bóveda' : 'Lock vault',
+        contexts: ['editable', 'page'],
+      });
+    }
+  } catch {}
+}
+
+async function computeTotpIfConfigured(data) {
+  const cfg = extractTotpConfig(data);
+  if (!cfg) return null;
+  try {
+    const res = await generateTOTP(cfg.secret, { period: cfg.period, digits: cfg.digits });
+    return res.code;
+  } catch { return null; }
+}
+
+async function quickAutofillTab(tab) {
+  if (!tab?.id || !tab.url || sameServerOrigin(tab.url, serverUrl)) return;
+  if (!isUnlocked()) {
+    try { await chrome.action.openPopup(); } catch {}
+    return;
+  }
+  await ensureItemsCache();
+  const matches = matchItems(tab.url);
+  if (matches.length === 1) {
+    const item = matches[0];
+    const totp = settings.autoCopyTotp ? await computeTotpIfConfigured(item.data) : null;
+    await chrome.tabs.sendMessage(tab.id, {
+      type: 'fill',
+      username: item.data.username || '',
+      password: item.data.password || '',
+      totp,
+      clipboardClearSeconds: settings.clipboardClearSeconds,
+    }).catch(() => {});
+    reportAudit('item.secret_viewed', { vault_id: item.vaultId, item_id: item.itemId, field: 'password' });
+    touchActivity();
+  } else {
+    try { await chrome.action.openPopup(); } catch {
+      chrome.tabs.sendMessage(tab.id, { type: 'openDropdown' }).catch(() => {});
+    }
+  }
+}
+
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  await restoreSession();
+  if (info.menuItemId === 'sesamo-fill') {
+    await quickAutofillTab(tab);
+  } else if (info.menuItemId === 'sesamo-gen' && tab?.id) {
+    const password = generatePassword({ length: 20 });
+    chrome.tabs.sendMessage(tab.id, { type: 'insertGenerated', password }).catch(() => {});
+  } else if (info.menuItemId === 'sesamo-lock') {
+    await lock();
+  }
+});
+
+chrome.commands.onCommand.addListener(async (command) => {
+  await restoreSession();
+  if (command === 'autofill') {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    await quickAutofillTab(tab);
+  }
+});
+
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === AUTOLOCK_ALARM) {
+    await restoreSession();
+    await lock();
+  }
+});
+
+chrome.runtime.onInstalled.addListener(() => { rebuildContextMenus(); });
+
 // --- Message handler ---
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   handleMessage(msg, sender).then(sendResponse).catch(e => sendResponse({ error: e.message }));
-  return true; // async response
+  return true;
 });
 
 async function handleMessage(msg, sender) {
   await restoreSession();
+  const fromPopup = isExtensionPage(sender);
 
   switch (msg.type) {
     case 'login':
-      return login(msg.email, msg.password);
+      if (!fromPopup) return { error: 'Forbidden' };
+      return loginSRP(msg.email, msg.password);
+
+    case 'linkCode':
+      if (!fromPopup) return { error: 'Forbidden' };
+      return linkWithCode(msg.code, msg.password, msg.serverUrl);
+
+    case 'lock':
+      if (!fromPopup) return { error: 'Forbidden' };
+      await lock();
+      return { ok: true };
 
     case 'logout':
-      logout();
+      if (!fromPopup) return { error: 'Forbidden' };
+      await logout();
       return { ok: true };
 
     case 'getStatus':
+      if (!fromPopup) {
+        return { loggedIn: isUnlocked(), linked: isLinked(), theme: serverMode?.theme || '' };
+      }
       return {
-        loggedIn: isLoggedIn(),
+        loggedIn: isUnlocked(),
+        linked: isLinked(),
+        email: linkedAccount?.email || pendingSSO?.email || null,
+        displayName: linkedAccount?.displayName || '',
         serverUrl,
         theme: serverMode?.theme || '',
-        // The popup usually closes when launchWebAuthFlow opens the IdP
-        // window; on reopen it jumps straight to the unlock screen.
-        pendingEmail: !isLoggedIn() && pendingSSO ? pendingSSO.email : null,
+        pendingEmail: !isUnlocked() && pendingSSO ? pendingSSO.email : null,
+        settings,
       };
+
+    case 'getPageInit': {
+      const origin = senderOrigin(sender);
+      const passthrough = !!(origin && sameServerOrigin(origin, serverUrl));
+      return {
+        passthrough,
+        loggedIn: isUnlocked(),
+        theme: serverMode?.theme || 'orange',
+        inlineAutofill: settings.inlineAutofill !== false,
+        autoCopyTotp: settings.autoCopyTotp !== false,
+        clipboardClearSeconds: settings.clipboardClearSeconds,
+      };
+    }
 
     case 'getMode':
       return { ...(await fetchServerMode(msg.force === true) || {}), serverUrl };
 
     case 'setServerUrl':
-      serverUrl = msg.url.replace(/\/+$/, '');
+      if (!fromPopup) return { error: 'Forbidden' };
+      serverUrl = normalizeServerUrl(msg.url);
       serverMode = null;
       await chrome.storage.local.set({ serverUrl });
       await chrome.storage.local.remove('serverModeCache');
-      return { ok: true };
+      return { ok: true, serverUrl };
+
+    case 'updateSettings':
+      if (!fromPopup) return { error: 'Forbidden' };
+      settings = { ...settings, ...(msg.patch || {}) };
+      await chrome.storage.local.set({ settings });
+      await scheduleAutoLock();
+      return { ok: true, settings };
 
     case 'ssoStart':
+      if (!fromPopup) return { error: 'Forbidden' };
       return ssoStart(msg.provider);
 
     case 'ssoUnlock':
-      return ssoUnlock(msg.password);
+    case 'unlock':
+      if (!fromPopup) return { error: 'Forbidden' };
+      return unlockWithPassword(msg.password);
 
-    case 'openWeb': {
-      await chrome.tabs.create({ url: serverUrl });
+    case 'openWeb':
+      await chrome.tabs.create({ url: serverUrl + (msg.path || '/app') });
       return { ok: true };
+
+    // Content script gets METADATA ONLY (no passwords) matched against sender.url.
+    case 'getMatchingItems': {
+      if (!isUnlocked()) return { locked: true, items: [], cards: [] };
+      await ensureItemsCache();
+      const targetUrl = fromPopup ? msg.url : (sender.url || '');
+      if (!targetUrl || sameServerOrigin(targetUrl, serverUrl)) return { items: [], cards: [] };
+      const items = matchItems(targetUrl);
+      const cards = msg.includeCards ? cardItems().map(cardSummary) : [];
+      return {
+        items: fromPopup ? items : items.map(itemSummary),
+        cards,
+      };
     }
 
-    case 'getMatchingItems':
+    // Release a single login's secret ONLY when requested by a matching frame (or popup).
+    case 'getItemSecret': {
+      if (!isUnlocked()) return { error: 'Locked' };
       await ensureItemsCache();
-      return { items: matchItems(msg.url) };
+      const item = allItemsCache.find(i => i.itemId === msg.itemId);
+      if (!item) return { error: 'Not found' };
+      if (!fromPopup) {
+        const pageUrl = sender.url || '';
+        if (!pageUrl || !domainsMatchItem(pageUrl, item.data?.url || '')) {
+          return { error: 'Domain mismatch' };
+        }
+      }
+      const totp = (msg.wantTotp || settings.autoCopyTotp) ? await computeTotpIfConfigured(item.data) : null;
+      reportAudit('item.secret_viewed', { vault_id: item.vaultId, item_id: item.itemId, field: 'password' });
+      touchActivity();
+      return {
+        username: item.data.username || '',
+        password: item.data.password || '',
+        totp,
+      };
+    }
+
+    case 'getCardSecret': {
+      if (!isUnlocked()) return { error: 'Locked' };
+      if (!fromPopup) {
+        const origin = senderOrigin(sender);
+        if (!origin || sameServerOrigin(origin, serverUrl)) return { error: 'Forbidden' };
+      }
+      await ensureItemsCache();
+      const item = allItemsCache.find(i => i.itemId === msg.itemId && i.data?.type === 'card');
+      if (!item) return { error: 'Not found' };
+      reportAudit('item.secret_viewed', { vault_id: item.vaultId, item_id: item.itemId, field: 'card_number' });
+      touchActivity();
+      const d = item.data;
+      return {
+        card_holder: d.card_holder || '',
+        card_number: d.card_number || '',
+        card_exp: d.card_exp || '',
+        card_cvv: d.card_cvv || '',
+      };
+    }
 
     case 'getAllItems':
+      if (!fromPopup) return { error: 'Forbidden' };
+      if (!isUnlocked()) return { locked: true, items: [] };
       await ensureItemsCache();
+      touchActivity();
       return { items: allItemsCache };
 
     case 'getVaults':
-      return { vaults: await vaultsWithNames() };
+      if (!isUnlocked()) return { vaults: [] };
+      await ensureItemsCache();
+      return { vaults: vaultsCache.map(v => ({ id: v.id, name: v.name, team_id: v.team_id })) };
 
     case 'refreshItems':
+      if (!fromPopup) return { error: 'Forbidden' };
       await refreshAllItems();
+      touchActivity();
       return { ok: true, count: allItemsCache.length };
+
+    case 'createItem':
+      if (!fromPopup) return { error: 'Forbidden' };
+      touchActivity();
+      return { ok: true, item: await saveNewItem(msg.vaultId, msg.data) };
+
+    case 'updateItem':
+      if (!fromPopup) return { error: 'Forbidden' };
+      touchActivity();
+      return { ok: true, item: await updateItem(msg.itemId, msg.data) };
+
+    case 'deleteItem':
+      if (!fromPopup) return { error: 'Forbidden' };
+      touchActivity();
+      return deleteItem(msg.itemId);
 
     case 'stagePendingSave':
       return stagePendingSave(msg, sender);
@@ -851,13 +1401,20 @@ async function handleMessage(msg, sender) {
       return commitPendingSave(msg, sender);
 
     case 'dismissPendingSave':
-      return dismissPendingSave(sender);
+      return dismissPendingSave(sender, { never: !!msg.never });
 
     case 'generatePassword':
-      return { password: generatePassword({ length: msg.length || 20 }) };
+      return {
+        password: msg.mode === 'passphrase'
+          ? generatePassphrase(msg.options || {})
+          : generatePassword({ length: msg.length || 20, ...(msg.options || {}) }),
+      };
+
+    case 'audit':
+      if (fromPopup && msg.action) reportAudit(msg.action, msg.extra || {});
+      return { ok: true };
 
     case 'openPopup':
-      // Needs a user gesture and Chrome 127+; harmless no-op elsewhere.
       try { await chrome.action.openPopup(); } catch {}
       return { ok: true };
 
@@ -870,22 +1427,41 @@ async function handleMessage(msg, sender) {
     case 'passkeyAssert':
       return passkeyAssert(msg, sender);
 
-    case 'fillCredentials':
-      // Send to content script of the active tab
+    case 'fillCredentials': {
+      if (!fromPopup) return { error: 'Forbidden' };
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (tab?.id) {
+        let totp = null;
+        if (msg.itemId && settings.autoCopyTotp) {
+          await ensureItemsCache();
+          const found = allItemsCache.find(i => i.itemId === msg.itemId);
+          if (found) totp = await computeTotpIfConfigured(found.data);
+        }
         await chrome.tabs.sendMessage(tab.id, {
           type: 'fill',
-          username: msg.username,
-          password: msg.password,
-        });
+          username: msg.username || '',
+          password: msg.password || '',
+          totp,
+          clipboardClearSeconds: settings.clipboardClearSeconds,
+        }).catch(() => {});
+        touchActivity();
       }
       return { ok: true };
+    }
+
+    case 'fillCard': {
+      if (!fromPopup) return { error: 'Forbidden' };
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (tab?.id) {
+        await chrome.tabs.sendMessage(tab.id, { type: 'fillCard', card: msg.card }).catch(() => {});
+        touchActivity();
+      }
+      return { ok: true };
+    }
 
     default:
       return { error: 'Unknown message type' };
   }
 }
 
-// Restore session on startup
-restoreSession();
+restoreSession().then(() => rebuildContextMenus()).catch(() => {});

@@ -2,13 +2,12 @@
 // Sésamo — Popup Script (ES module)
 // ============================================================
 
-import { domainsMatch } from './domain.js';
-import { generateTOTP } from './totp.js';
-import { generatePassword } from './generator.js';
+import { domainsMatchItem } from './domain.js';
+import { extractTotpConfig, generateTOTP } from './totp.js';
+import { generatePassword, generatePassphrase, passwordStrength } from './generator.js';
 
 const $ = id => document.getElementById(id);
 
-// --- i18n (es default, en for English browsers) ---
 const STRINGS = {
   es: {
     'login.sub': 'Conocimiento cero: tus datos se cifran en tu dispositivo.',
@@ -16,7 +15,10 @@ const STRINGS = {
     'login.master': 'Contraseña maestra',
     'login.cta': 'Entrar',
     'login.server': 'Servidor',
-    'login.serverHint': 'Déjalo como está para usar el servidor corporativo.',
+    'login.serverHint': 'Por defecto usa https://opensesamo.com.',
+    'login.linkCode': 'Vincular con código QR o token',
+    'login.linkCodePh': 'Pega el código o token mpd_…',
+    'login.linkCta': 'Verificar y vincular',
     'login.errUrl': 'Introduce la URL del servidor',
     'login.errCreds': 'Introduce email y contraseña',
     'login.errLogin': 'No se pudo iniciar sesión',
@@ -28,34 +30,93 @@ const STRINGS = {
     'unlock.cta': 'Desbloquear',
     'unlock.back': 'Usar otra cuenta',
     'unlock.wrong': 'Contraseña maestra incorrecta',
-    'main.search': 'Buscar contraseñas…',
+    'main.search': 'Buscar en tu bóveda…',
     'main.thisSite': 'Este sitio',
-    'main.all': 'Todas las contraseñas',
+    'main.all': 'Todos los elementos',
+    'main.allVaults': 'Todas las bóvedas',
     'main.empty': 'No hay resultados',
+    'main.new': 'Nuevo elemento',
     'main.generator': 'Generador',
-    'main.refresh': 'Actualizar',
+    'main.web': 'Web',
+    'main.settings': 'Ajustes',
+    'main.refresh': 'Sincronizar',
     'main.lock': 'Bloquear',
     'main.fill': 'Rellenar',
+    'main.copyUser': 'Copiar usuario',
+    'main.copyPw': 'Copiar contraseña',
+    'cat.all': 'Todo',
+    'cat.login': 'Logins',
+    'cat.card': 'Tarjetas',
+    'cat.note': 'Notas',
+    'cat.identity': 'Identidad',
     'detail.back': 'Volver',
     'detail.fill': 'Autocompletar en la página',
+    'detail.fillCard': 'Rellenar tarjeta en la página',
     'detail.user': 'Usuario',
     'detail.password': 'Contraseña',
-    'detail.totp': 'Código de un solo uso',
+    'detail.totp': 'Código 2FA (TOTP)',
     'detail.web': 'Sitio web',
     'detail.notes': 'Notas',
+    'detail.tags': 'Etiquetas',
+    'detail.passkey': 'Passkey',
+    'detail.attachments': 'Adjuntos',
+    'detail.fav': 'Favorito',
+    'detail.edit': 'Editar',
+    'detail.delete': 'Eliminar',
+    'detail.confirmDel': '¿Eliminar «{title}»? No se puede deshacer.',
+    'card.holder': 'Titular',
+    'card.number': 'Número',
+    'card.exp': 'Caducidad',
+    'card.cvv': 'CVV',
+    'card.brand': 'Red / banco',
+    'card.pin': 'PIN',
+    'id.fullname': 'Nombre completo',
+    'id.email': 'Email',
+    'id.phone': 'Teléfono',
+    'id.company': 'Empresa',
+    'id.address': 'Dirección',
+    'edit.newTitle': 'Nuevo elemento',
+    'edit.editTitle': 'Editar elemento',
+    'edit.vault': 'Bóveda',
+    'edit.title': 'Título',
+    'edit.tags': 'Etiquetas (separadas por coma)',
+    'edit.errTitle': 'Introduce un título',
     'actions.copy': 'Copiar',
     'actions.copied': 'Copiado',
-    'actions.show': 'Mostrar',
+    'actions.copiedClear': 'Copiado · se borra en {s} s',
+    'actions.show': 'Ver',
     'actions.hide': 'Ocultar',
-    'gen.title': 'Generador de contraseñas',
+    'actions.open': 'Abrir',
+    'actions.save': 'Guardar',
+    'actions.cancel': 'Cancelar',
+    'actions.remove': 'Quitar',
+    'gen.title': 'Generador',
+    'gen.modePw': 'Contraseña',
+    'gen.modePhrase': 'Frase clave',
     'gen.length': 'Longitud',
+    'gen.words': 'Palabras',
+    'gen.sep': 'Separador',
+    'gen.cap': 'Mayúscula inicial',
+    'gen.num': 'Incluir número',
     'gen.upper': 'Mayúsculas (A-Z)',
     'gen.lower': 'Minúsculas (a-z)',
     'gen.digits': 'Dígitos (0-9)',
     'gen.symbols': 'Símbolos (!@#…)',
+    'gen.noAmbig': 'Evitar ambiguos (0, O, l, 1)',
     'gen.generate': 'Generar',
     'gen.copy': 'Copiar',
     'gen.regenerate': 'Regenerar',
+    'str.0': 'Muy débil', 'str.1': 'Débil', 'str.2': 'Aceptable', 'str.3': 'Fuerte', 'str.4': 'Muy fuerte',
+    'set.title': 'Ajustes',
+    'set.autoLock': 'Bloqueo automático',
+    'set.clipClear': 'Vaciar portapapeles',
+    'set.inline': 'Mostrar autocompletado integrado en los campos',
+    'set.autoTotp': 'Copiar código 2FA automáticamente al rellenar',
+    'set.never': 'Nunca',
+    'set.neverSites': 'Sitios donde nunca guardar',
+    'set.neverNone': 'Ninguno',
+    'set.shortcut': 'Atajo de autocompletado: Ctrl+Shift+L (⌘+Shift+L en Mac).',
+    'set.logout': 'Desvincular y cerrar sesión',
     'totp.invalid': 'Secreto no válido',
     'untitled': 'Sin título',
   },
@@ -65,7 +126,10 @@ const STRINGS = {
     'login.master': 'Master password',
     'login.cta': 'Log in',
     'login.server': 'Server',
-    'login.serverHint': 'Leave as-is to use the corporate server.',
+    'login.serverHint': 'Defaults to https://opensesamo.com.',
+    'login.linkCode': 'Link with QR code or token',
+    'login.linkCodePh': 'Paste pairing code or mpd_… token',
+    'login.linkCta': 'Verify & link',
     'login.errUrl': 'Enter the server URL',
     'login.errCreds': 'Enter email and password',
     'login.errLogin': 'Login failed',
@@ -77,44 +141,105 @@ const STRINGS = {
     'unlock.cta': 'Unlock',
     'unlock.back': 'Use another account',
     'unlock.wrong': 'Wrong master password',
-    'main.search': 'Search passwords…',
+    'main.search': 'Search your vault…',
     'main.thisSite': 'This site',
-    'main.all': 'All passwords',
+    'main.all': 'All items',
+    'main.allVaults': 'All vaults',
     'main.empty': 'No results',
+    'main.new': 'New item',
     'main.generator': 'Generator',
-    'main.refresh': 'Refresh',
+    'main.web': 'Web',
+    'main.settings': 'Settings',
+    'main.refresh': 'Sync',
     'main.lock': 'Lock',
     'main.fill': 'Fill',
+    'main.copyUser': 'Copy username',
+    'main.copyPw': 'Copy password',
+    'cat.all': 'All',
+    'cat.login': 'Logins',
+    'cat.card': 'Cards',
+    'cat.note': 'Notes',
+    'cat.identity': 'Identity',
     'detail.back': 'Back',
     'detail.fill': 'Autofill on page',
+    'detail.fillCard': 'Fill card on page',
     'detail.user': 'Username',
     'detail.password': 'Password',
-    'detail.totp': 'One-time code',
+    'detail.totp': '2FA code (TOTP)',
     'detail.web': 'Website',
     'detail.notes': 'Notes',
+    'detail.tags': 'Tags',
+    'detail.passkey': 'Passkey',
+    'detail.attachments': 'Attachments',
+    'detail.fav': 'Favorite',
+    'detail.edit': 'Edit',
+    'detail.delete': 'Delete',
+    'detail.confirmDel': 'Delete “{title}”? This cannot be undone.',
+    'card.holder': 'Cardholder',
+    'card.number': 'Number',
+    'card.exp': 'Expiry',
+    'card.cvv': 'CVV',
+    'card.brand': 'Brand',
+    'card.pin': 'PIN',
+    'id.fullname': 'Full name',
+    'id.email': 'Email',
+    'id.phone': 'Phone',
+    'id.company': 'Company',
+    'id.address': 'Address',
+    'edit.newTitle': 'New item',
+    'edit.editTitle': 'Edit item',
+    'edit.vault': 'Vault',
+    'edit.title': 'Title',
+    'edit.tags': 'Tags (comma separated)',
+    'edit.errTitle': 'Enter a title',
     'actions.copy': 'Copy',
     'actions.copied': 'Copied',
+    'actions.copiedClear': 'Copied · clears in {s} s',
     'actions.show': 'Show',
     'actions.hide': 'Hide',
-    'gen.title': 'Password generator',
+    'actions.open': 'Open',
+    'actions.save': 'Save',
+    'actions.cancel': 'Cancel',
+    'actions.remove': 'Remove',
+    'gen.title': 'Generator',
+    'gen.modePw': 'Password',
+    'gen.modePhrase': 'Passphrase',
     'gen.length': 'Length',
+    'gen.words': 'Words',
+    'gen.sep': 'Separator',
+    'gen.cap': 'Capitalize',
+    'gen.num': 'Include number',
     'gen.upper': 'Uppercase (A-Z)',
     'gen.lower': 'Lowercase (a-z)',
     'gen.digits': 'Digits (0-9)',
     'gen.symbols': 'Symbols (!@#…)',
+    'gen.noAmbig': 'Exclude ambiguous (0, O, l, 1)',
     'gen.generate': 'Generate',
     'gen.copy': 'Copy',
     'gen.regenerate': 'Regenerate',
+    'str.0': 'Very weak', 'str.1': 'Weak', 'str.2': 'Fair', 'str.3': 'Strong', 'str.4': 'Very strong',
+    'set.title': 'Settings',
+    'set.autoLock': 'Auto-lock',
+    'set.clipClear': 'Clear clipboard',
+    'set.inline': 'Show inline autofill inside fields',
+    'set.autoTotp': 'Auto-copy 2FA code on fill',
+    'set.never': 'Never',
+    'set.neverSites': 'Never save on sites',
+    'set.neverNone': 'None',
+    'set.shortcut': 'Autofill shortcut: Ctrl+Shift+L (⌘+Shift+L on Mac).',
+    'set.logout': 'Unlink and sign out',
     'totp.invalid': 'Invalid secret',
     'untitled': 'Untitled',
   },
 };
+
 const LOCALE = (navigator.language || 'es').toLowerCase().startsWith('en') ? 'en' : 'es';
-function t(key, vars) {
-  let s = (STRINGS[LOCALE] && STRINGS[LOCALE][key]) || STRINGS.es[key] || key;
-  if (vars) for (const k in vars) s = s.replace('{' + k + '}', vars[k]);
+const t = (key, vars) => {
+  let s = STRINGS[LOCALE]?.[key] || STRINGS.es[key] || key;
+  if (vars) for (const [k, v] of Object.entries(vars)) s = s.replace('{' + k + '}', v);
   return s;
-}
+};
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function applyI18n() {
   document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
@@ -123,38 +248,54 @@ function applyI18n() {
 }
 
 let allItems = [];
+let allVaults = [];
 let currentTabUrl = '';
-let totpTimer = null; // interval id for the live TOTP countdown
+let currentCategory = 'all';
+let currentVaultFilter = '';
+let currentItem = null;
+let editingItem = null;
+let editType = 'login';
+let genMode = 'password';
+let currentSettings = { clipboardClearSeconds: 30 };
+let totpTimer = null;
 
-// --- Screens ---
+const send = msg => chrome.runtime.sendMessage(msg);
+
 function showScreen(id) {
-  stopTotp(); // leaving any screen stops the TOTP ticker; callers restart it
+  stopTotp();
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
   $(id).classList.add('active');
+}
+
+let toastTimer = null;
+function toast(msg) {
+  const el = $('popup-toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2000);
+}
+
+function applySkin(theme) {
+  document.documentElement.dataset.skin = theme === 'light' ? '' : 'orange';
 }
 
 // --- Init ---
 async function init() {
   applyI18n();
   $('version').textContent = 'v' + chrome.runtime.getManifest().version;
-
-  const status = await chrome.runtime.sendMessage({ type: 'getStatus' });
-
-  // Pre-fill server URL (defaults to the corporate Cloud Run deployment)
-  if (status?.serverUrl) {
-    $('server-url').value = status.serverUrl;
-  }
-  // Cached theme first — avoids a green→orange flash on first paint.
+  const status = await send({ type: 'getStatus' });
+  if (status?.settings) currentSettings = status.settings;
+  if (status?.serverUrl) $('server-url').value = status.serverUrl;
   applySkin(status?.theme);
 
   if (status?.loggedIn) {
     showScreen('screen-main');
     $('search-input').focus();
     await loadItems();
-    refreshMode(); // keep the skin/mode cache warm for next time
-  } else if (status?.pendingEmail) {
-    // The Google window closed this popup mid-flow; resume at unlock.
-    $('unlock-email').textContent = status.pendingEmail;
+    refreshMode();
+  } else if (status?.linked || status?.pendingEmail) {
+    $('unlock-email').textContent = status.email || status.pendingEmail || '';
     showScreen('screen-unlock');
     $('unlock-password').focus();
     refreshMode();
@@ -164,15 +305,8 @@ async function init() {
   }
 }
 
-// The server drives the login options and the look: /auth/mode says which
-// SSO providers exist, whether email/password login is allowed at all, and
-// the deployment's default theme (the popup mirrors the web app's skin).
-function applySkin(theme) {
-  document.documentElement.dataset.skin = theme === 'light' ? '' : 'orange';
-}
-
 async function refreshMode(force = false) {
-  const mode = await chrome.runtime.sendMessage({ type: 'getMode', force });
+  const mode = await send({ type: 'getMode', force });
   applySkin(mode?.theme);
   renderLoginOptions(mode);
   return mode;
@@ -181,36 +315,29 @@ async function refreshMode(force = false) {
 function renderLoginOptions(mode) {
   const providers = mode?.providers || [];
   const passwordLogin = !mode || mode.passwordLogin !== false;
-
   $('login-loading').style.display = 'none';
-
   const btns = $('sso-buttons');
   btns.innerHTML = '';
-  providers.forEach(p => {
+  for (const p of providers) {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'btn btn-primary btn-block btn-sso';
+    b.className = 'btn btn-primary btn-block';
     b.textContent = t('login.continueWith', { name: p.name });
     b.addEventListener('click', () => ssoLogin(p));
     btns.appendChild(b);
-  });
-
+  }
   $('srp-form').style.display = passwordLogin ? '' : 'none';
   $('login-sep').style.display = providers.length && passwordLogin ? '' : 'none';
   if (passwordLogin && !providers.length) $('login-email').focus();
 }
 
-// --- SSO login (Google & friends) ---
 async function ssoLogin(provider) {
-  showError('');
+  $('login-error').textContent = '';
   $('setup-hint').style.display = 'none';
-  const res = await chrome.runtime.sendMessage({ type: 'ssoStart', provider: provider.id });
+  const res = await send({ type: 'ssoStart', provider: provider.id });
   if (!res || res.cancelled) return;
-  if (res.error) return showError(t('login.ssoFailed', { name: provider.name }));
-  if (res.needsSetup) {
-    $('setup-hint').style.display = '';
-    return;
-  }
+  if (res.error) { $('login-error').textContent = t('login.ssoFailed', { name: provider.name }); return; }
+  if (res.needsSetup) { $('setup-hint').style.display = ''; return; }
   $('unlock-email').textContent = res.email;
   $('unlock-error').textContent = '';
   $('unlock-password').value = '';
@@ -226,7 +353,7 @@ async function doUnlock() {
   btn.innerHTML = '<div class="spinner"></div>';
   $('unlock-error').textContent = '';
   try {
-    const res = await chrome.runtime.sendMessage({ type: 'ssoUnlock', password: pw });
+    const res = await send({ type: 'unlock', password: pw });
     if (res?.ok) {
       $('unlock-password').value = '';
       showScreen('screen-main');
@@ -244,390 +371,650 @@ async function doUnlock() {
 $('btn-unlock').addEventListener('click', doUnlock);
 $('unlock-password').addEventListener('keydown', e => { if (e.key === 'Enter') doUnlock(); });
 $('btn-unlock-back').addEventListener('click', async () => {
-  // Drop the pending SSO session so a reopened popup starts at the login.
-  await chrome.runtime.sendMessage({ type: 'logout' });
+  await send({ type: 'logout' });
   showScreen('screen-login');
   refreshMode();
 });
-$('btn-open-web').addEventListener('click', () => chrome.runtime.sendMessage({ type: 'openWeb' }));
+$('btn-open-web').addEventListener('click', () => send({ type: 'openWeb', path: '/app' }));
+$('btn-open-vault').addEventListener('click', () => send({ type: 'openWeb', path: '/app' }));
 
-// Pointing the extension at another server refreshes its login options.
 $('server-url').addEventListener('change', async () => {
   const url = $('server-url').value.trim();
   if (!url) return;
-  await chrome.runtime.sendMessage({ type: 'setServerUrl', url });
+  const r = await send({ type: 'setServerUrl', url });
+  if (r?.serverUrl) $('server-url').value = r.serverUrl;
   await refreshMode(true);
 });
 
-// --- Login ---
-$('btn-login').addEventListener('click', doLogin);
-$('login-password').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
-
-async function doLogin() {
+$('btn-login').addEventListener('click', async () => {
   const url = $('server-url').value.trim();
   const email = $('login-email').value.trim();
   const pw = $('login-password').value;
-
-  if (!url) { showError(t('login.errUrl')); return; }
-  if (!email || !pw) { showError(t('login.errCreds')); return; }
-
+  if (!url) { $('login-error').textContent = t('login.errUrl'); return; }
+  if (!email || !pw) { $('login-error').textContent = t('login.errCreds'); return; }
   const btn = $('btn-login');
   btn.disabled = true;
   btn.innerHTML = '<div class="spinner"></div>';
-  showError('');
-
+  $('login-error').textContent = '';
   try {
-    await chrome.runtime.sendMessage({ type: 'setServerUrl', url });
-    const res = await chrome.runtime.sendMessage({ type: 'login', email, password: pw });
+    await send({ type: 'setServerUrl', url });
+    const res = await send({ type: 'login', email, password: pw });
     if (res?.error) throw new Error(res.error);
     $('login-password').value = '';
     showScreen('screen-main');
-    $('search-input').focus();
     await loadItems();
   } catch (e) {
-    showError(e.message || t('login.errLogin'));
+    $('login-error').textContent = e.message || t('login.errLogin');
   } finally {
     btn.disabled = false;
     btn.textContent = t('login.cta');
   }
-}
+});
+$('login-password').addEventListener('keydown', e => { if (e.key === 'Enter') $('btn-login').click(); });
 
-function showError(msg) {
-  $('login-error').textContent = msg;
-}
+$('btn-link-code').addEventListener('click', async () => {
+  const code = $('link-code').value.trim();
+  const password = $('link-password').value;
+  if (!code || !password) { $('login-error').textContent = t('login.errCreds'); return; }
+  const btn = $('btn-link-code');
+  btn.disabled = true;
+  $('login-error').textContent = '';
+  try {
+    const res = await send({ type: 'linkCode', code, password, serverUrl: $('server-url').value.trim() });
+    if (res?.ok) {
+      $('link-code').value = '';
+      $('link-password').value = '';
+      showScreen('screen-main');
+      await loadItems();
+    } else if (res?.wrongPassword) {
+      $('login-error').textContent = t('unlock.wrong');
+    } else if (res?.needsSetup) {
+      $('setup-hint').style.display = '';
+    } else {
+      $('login-error').textContent = res?.error || t('login.errLogin');
+    }
+  } finally { btn.disabled = false; }
+});
 
-// --- Logout ---
+// --- Lock & Settings ---
+$('btn-lock').addEventListener('click', async () => {
+  await send({ type: 'lock' });
+  const status = await send({ type: 'getStatus' });
+  if (status?.linked) {
+    $('unlock-email').textContent = status.email || '';
+    showScreen('screen-unlock');
+    $('unlock-password').focus();
+  } else {
+    showScreen('screen-login');
+  }
+});
+
+$('btn-settings').addEventListener('click', async () => {
+  const status = await send({ type: 'getStatus' });
+  currentSettings = status?.settings || currentSettings;
+  $('set-email').textContent = status?.email || '';
+  $('set-server').textContent = status?.serverUrl || '';
+  $('set-autolock').value = String(currentSettings.autoLockMinutes ?? 15);
+  $('set-clipclear').value = String(currentSettings.clipboardClearSeconds ?? 30);
+  $('set-inline').checked = currentSettings.inlineAutofill !== false;
+  $('set-autototp').checked = currentSettings.autoCopyTotp !== false;
+  renderNeverSaveList();
+  showScreen('screen-settings');
+});
+$('btn-set-back').addEventListener('click', () => showScreen('screen-main'));
+$('btn-set-web').addEventListener('click', () => send({ type: 'openWeb', path: '/app' }));
 $('btn-logout').addEventListener('click', async () => {
-  await chrome.runtime.sendMessage({ type: 'logout' });
+  await send({ type: 'logout' });
   showScreen('screen-login');
-  $('login-password').value = '';
-  $('login-email').focus();
+  refreshMode();
 });
 
-// --- Load items ---
-async function loadItems() {
-  // Get current tab URL
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  currentTabUrl = tab?.url || '';
-
-  const resp = await chrome.runtime.sendMessage({ type: 'getAllItems' });
-  allItems = resp?.items || [];
-
-  renderItems($('search-input').value || '');
+async function patchSetting(patch) {
+  const r = await send({ type: 'updateSettings', patch });
+  if (r?.settings) currentSettings = r.settings;
 }
+$('set-autolock').addEventListener('change', e => patchSetting({ autoLockMinutes: parseInt(e.target.value, 10) }));
+$('set-clipclear').addEventListener('change', e => patchSetting({ clipboardClearSeconds: parseInt(e.target.value, 10) }));
+$('set-inline').addEventListener('change', e => patchSetting({ inlineAutofill: e.target.checked }));
+$('set-autototp').addEventListener('change', e => patchSetting({ autoCopyTotp: e.target.checked }));
 
-// --- Search ---
-$('search-input').addEventListener('input', e => {
-  renderItems(e.target.value);
-});
-
-// --- Render items ---
-function renderItems(query) {
-  const currentSite = $('current-site-section');
-  const allSection = $('all-items-section');
-  const empty = $('empty-state');
-  const q = query.toLowerCase();
-
-  // Items matching the current site — matched by registrable domain
-  // (eTLD+1), NOT by substring. Items without a URL never match a
-  // site; they only appear in the "all passwords" list / search.
-  let siteItems = [];
-  if (currentTabUrl) {
-    siteItems = allItems.filter(item => {
-      const itemUrl = item.data.url || '';
-      if (!itemUrl) return false;
-      return domainsMatch(currentTabUrl, itemUrl);
-    });
-  }
-
-  // Filter by search
-  let filteredSite = siteItems;
-  let filteredAll = allItems.filter(i => !siteItems.includes(i));
-
-  if (q) {
-    const match = i =>
-      (i.data.title || '').toLowerCase().includes(q) ||
-      (i.data.username || '').toLowerCase().includes(q) ||
-      (i.data.url || '').toLowerCase().includes(q);
-    filteredSite = siteItems.filter(match);
-    filteredAll = allItems.filter(i => !siteItems.includes(i)).filter(match);
-  }
-
-  // Render
-  if (filteredSite.length === 0 && filteredAll.length === 0) {
-    currentSite.innerHTML = '';
-    allSection.innerHTML = '';
-    empty.style.display = 'flex';
+function renderNeverSaveList() {
+  const list = $('set-never-list');
+  const domains = currentSettings.neverSaveDomains || [];
+  if (!domains.length) {
+    list.innerHTML = `<p class="hint">${esc(t('set.neverNone'))}</p>`;
     return;
   }
-
-  empty.style.display = 'none';
-
-  currentSite.innerHTML = filteredSite.length
-    ? `<div class="section-label">${t('main.thisSite')}</div>${filteredSite.map(i => itemRow(i)).join('')}`
-    : '';
-
-  allSection.innerHTML = filteredAll.length
-    ? `<div class="section-label">${t('main.all')}</div>${filteredAll.map(i => itemRow(i)).join('')}`
-    : '';
-
-  // Row click opens the detail view; the Fill button fills immediately.
-  document.querySelectorAll('.item-row').forEach(row => {
-    row.addEventListener('click', () => {
-      const item = allItems[parseInt(row.dataset.index)];
-      if (item) showItemDetail(item);
+  list.innerHTML = domains.map(d => `
+    <div class="never-row">
+      <span>${esc(d)}</span>
+      <button type="button" class="detail-copy-btn" data-dom="${esc(d)}">${esc(t('actions.remove'))}</button>
+    </div>
+  `).join('');
+  list.querySelectorAll('[data-dom]').forEach(b => {
+    b.addEventListener('click', async () => {
+      const next = (currentSettings.neverSaveDomains || []).filter(x => x !== b.dataset.dom);
+      await patchSetting({ neverSaveDomains: next });
+      renderNeverSaveList();
     });
   });
+}
 
+// --- Load & render items ---
+async function loadItems() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  currentTabUrl = tab?.url || '';
+  const [itemsResp, vaultsResp] = await Promise.all([send({ type: 'getAllItems' }), send({ type: 'getVaults' })]);
+  allItems = itemsResp?.items || [];
+  allVaults = vaultsResp?.vaults || [];
+  renderVaultFilter();
+  renderItems();
+}
+
+function renderVaultFilter() {
+  const sel = $('vault-filter');
+  if (allVaults.length <= 1) { sel.style.display = 'none'; currentVaultFilter = ''; return; }
+  sel.style.display = '';
+  sel.innerHTML = `<option value="">${esc(t('main.allVaults'))}</option>` +
+    allVaults.map(v => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join('');
+  sel.value = currentVaultFilter;
+}
+$('vault-filter').addEventListener('change', e => { currentVaultFilter = e.target.value; renderItems(); });
+$('search-input').addEventListener('input', renderItems);
+$('filter-bar').addEventListener('click', e => {
+  const chip = e.target.closest('.chip');
+  if (!chip) return;
+  currentCategory = chip.dataset.cat;
+  document.querySelectorAll('#filter-bar .chip').forEach(c => c.classList.toggle('active', c === chip));
+  renderItems();
+});
+
+function itemType(d) {
+  const tp = d?.type || 'login';
+  return ['login', 'card', 'note', 'identity'].includes(tp) ? tp : 'login';
+}
+
+function itemSubtitle(d) {
+  const tp = itemType(d);
+  if (tp === 'card') {
+    const last4 = (d.card_number || '').replace(/\D/g, '').slice(-4);
+    return [d.card_brand || '', last4 ? `•••• ${last4}` : '', d.card_holder || ''].filter(Boolean).join(' · ');
+  }
+  if (tp === 'identity') return d.id_fullname || d.id_email || d.id_company || '';
+  if (tp === 'note') return (d.notes || '').split('\n')[0].slice(0, 50);
+  return d.username || d.url || '';
+}
+
+function renderItems() {
+  const q = ($('search-input').value || '').trim().toLowerCase();
+  const base = allItems.filter(it => {
+    if (currentVaultFilter && it.vaultId !== currentVaultFilter) return false;
+    const tp = itemType(it.data);
+    if (currentCategory === 'fav' && !it.data?.favorite) return false;
+    if (['login', 'card', 'note', 'identity'].includes(currentCategory) && tp !== currentCategory) return false;
+    if (!q) return true;
+    const d = it.data || {};
+    return (d.title || '').toLowerCase().includes(q) ||
+      (d.username || '').toLowerCase().includes(q) ||
+      (d.url || '').toLowerCase().includes(q) ||
+      (d.card_holder || '').toLowerCase().includes(q) ||
+      (d.id_fullname || '').toLowerCase().includes(q) ||
+      (d.notes || '').toLowerCase().includes(q) ||
+      (d.tags || []).some(tg => tg.toLowerCase().includes(q));
+  });
+
+  const siteItems = (currentTabUrl && (currentCategory === 'all' || currentCategory === 'login' || currentCategory === 'fav'))
+    ? base.filter(it => itemType(it.data) === 'login' && it.data?.url && domainsMatchItem(currentTabUrl, it.data.url))
+    : [];
+  const siteSet = new Set(siteItems);
+  const rest = base.filter(it => !siteSet.has(it));
+
+  const cs = $('current-site-section');
+  const as = $('all-items-section');
+  const empty = $('empty-state');
+
+  if (!siteItems.length && !rest.length) {
+    cs.innerHTML = ''; as.innerHTML = ''; empty.style.display = 'flex';
+    return;
+  }
+  empty.style.display = 'none';
+  cs.innerHTML = siteItems.length
+    ? `<div class="section-label">${esc(t('main.thisSite'))}</div>${siteItems.map(i => rowHtml(i, true)).join('')}`
+    : '';
+  as.innerHTML = rest.length
+    ? `<div class="section-label">${esc(t('main.all'))}</div>${rest.map(i => rowHtml(i, false)).join('')}`
+    : '';
+
+  document.querySelectorAll('.item-row').forEach(row => {
+    const it = allItems.find(x => x.itemId === row.dataset.id);
+    if (!it) return;
+    row.addEventListener('click', () => showDetail(it));
+  });
   document.querySelectorAll('.item-fill-btn').forEach(btn => {
     btn.addEventListener('click', e => {
       e.stopPropagation();
-      const item = allItems[parseInt(btn.dataset.index)];
-      if (item) fillItem(item);
+      const it = allItems.find(x => x.itemId === btn.dataset.id);
+      if (it) fillItem(it);
+    });
+  });
+  document.querySelectorAll('[data-copy-kind]').forEach(btn => {
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      const it = allItems.find(x => x.itemId === btn.dataset.id);
+      if (!it) return;
+      if (btn.dataset.copyKind === 'pw') {
+        copySecret(it.data.password, true);
+        send({ type: 'audit', action: 'item.secret_copied', extra: { vault_id: it.vaultId, item_id: it.itemId, field: 'password' } });
+      } else {
+        copySecret(it.data.username, false);
+      }
     });
   });
 }
 
-function itemRow(item) {
-  const idx = allItems.indexOf(item);
-  const emoji = (item.data.icon || '').trim();
+function rowHtml(it, isSite) {
+  const d = it.data || {};
+  const tp = itemType(d);
+  const emoji = (d.icon || '').trim();
+  const typeGlyph = tp === 'card' ? '💳' : tp === 'note' ? '📝' : tp === 'identity' ? '🪪' : null;
   const avatar = emoji
     ? `<div class="item-icon emoji">${esc(emoji)}</div>`
-    : `<div class="item-icon">${esc((item.data.title || '?')[0].toUpperCase())}</div>`;
-  const hasTotp = !!extractTotpSecret(item.data);
+    : (typeGlyph ? `<div class="item-icon emoji">${typeGlyph}</div>` : `<div class="item-icon">${esc((d.title || '?')[0].toUpperCase())}</div>`);
+  const hasTotp = !!extractTotpConfig(d);
+  const canFill = tp === 'login' || tp === 'card';
   return `
-    <div class="item-row" data-index="${idx}">
+    <div class="item-row" data-id="${esc(it.itemId)}">
       ${avatar}
       <div class="item-info">
-        <div class="item-title">${esc(item.data.title || t('untitled'))}${hasTotp ? ' <span class="item-totp-badge">2FA</span>' : ''}</div>
-        <div class="item-user">${esc(item.data.username || '')}</div>
+        <div class="item-title">
+          ${d.favorite ? '<span class="item-star">★</span>' : ''}
+          <span class="t">${esc(d.title || t('untitled'))}</span>
+          ${hasTotp ? '<span class="badge-2fa">2FA</span>' : ''}
+        </div>
+        <div class="item-user">${esc(itemSubtitle(d))}</div>
       </div>
-      <button class="item-fill-btn" data-index="${idx}">${t('main.fill')}</button>
+      <div class="item-actions">
+        ${tp === 'login' && d.username ? `<button class="item-quick-btn" data-id="${esc(it.itemId)}" data-copy-kind="user" title="${esc(t('main.copyUser'))}">@</button>` : ''}
+        ${tp === 'login' && d.password ? `<button class="item-quick-btn" data-id="${esc(it.itemId)}" data-copy-kind="pw" title="${esc(t('main.copyPw'))}">••</button>` : ''}
+        ${canFill ? `<button class="item-fill-btn" data-id="${esc(it.itemId)}"${isSite ? '' : ''}>${esc(t('main.fill'))}</button>` : ''}
+      </div>
     </div>
   `;
 }
 
-async function fillItem(item) {
-  await chrome.runtime.sendMessage({
-    type: 'fillCredentials',
-    username: item.data.username || '',
-    password: item.data.password || '',
-  });
+async function fillItem(it) {
+  const tp = itemType(it.data);
+  if (tp === 'card') {
+    await send({ type: 'fillCard', card: it.data });
+  } else {
+    await send({ type: 'fillCredentials', itemId: it.itemId, username: it.data.username || '', password: it.data.password || '' });
+  }
   window.close();
 }
 
-// ============================================================
-// Item detail view (with TOTP)
-// ============================================================
-function showItemDetail(item) {
-  const d = item.data;
-  const body = $('detail-body');
-  body.textContent = '';
+// --- Detail ---
+function showDetail(it) {
+  currentItem = it;
+  const d = it.data || {};
+  const tp = itemType(d);
   $('detail-title').textContent = d.title || t('untitled');
+  const favBtn = $('btn-detail-fav');
+  favBtn.textContent = d.favorite ? '★' : '☆';
+  favBtn.classList.toggle('fav-on', !!d.favorite);
 
-  if (d.username) body.appendChild(detailRow(t('detail.user'), d.username, { copy: d.username }));
-  if (d.password) body.appendChild(passwordRow(d.password));
+  const body = $('detail-body');
+  body.innerHTML = '';
 
-  const totp = extractTotpSecret(d);
-  if (totp) body.appendChild(totpRow());
+  const meta = document.createElement('div');
+  meta.className = 'detail-meta';
+  meta.innerHTML = `<span class="meta-pill">${esc(t('cat.' + tp))}</span>` +
+    (it.vaultName ? `<span class="meta-pill">${esc(it.vaultName)}</span>` : '');
+  body.appendChild(meta);
 
-  if (d.url) body.appendChild(detailRow(t('detail.web'), d.url));
-  if (d.notes) body.appendChild(detailRow(t('detail.notes'), d.notes));
+  if (tp === 'card') {
+    const last4 = (d.card_number || '').replace(/\D/g, '').slice(-4) || '••••';
+    const vis = document.createElement('div');
+    vis.className = 'card-visual';
+    vis.innerHTML = `
+      <div class="card-visual-brand">${esc(d.card_brand || 'CARD')}</div>
+      <div class="card-visual-num">•••• •••• •••• ${esc(last4)}</div>
+      <div class="card-visual-foot"><span>${esc(d.card_holder || '')}</span><span>${esc(d.card_exp || '')}</span></div>
+    `;
+    body.appendChild(vis);
+    if (d.card_holder) body.appendChild(detailRow(t('card.holder'), d.card_holder, { copy: d.card_holder }));
+    if (d.card_number) body.appendChild(secretRow(t('card.number'), d.card_number, 'card_number', it));
+    if (d.card_exp) body.appendChild(detailRow(t('card.exp'), d.card_exp, { copy: d.card_exp, mono: true }));
+    if (d.card_cvv) body.appendChild(secretRow(t('card.cvv'), d.card_cvv, 'card_cvv', it));
+    if (d.card_pin) body.appendChild(secretRow(t('card.pin'), d.card_pin, 'card_pin', it));
+  } else if (tp === 'identity') {
+    if (d.id_fullname) body.appendChild(detailRow(t('id.fullname'), d.id_fullname, { copy: d.id_fullname }));
+    if (d.id_email) body.appendChild(detailRow(t('id.email'), d.id_email, { copy: d.id_email }));
+    if (d.id_phone) body.appendChild(detailRow(t('id.phone'), d.id_phone, { copy: d.id_phone }));
+    if (d.id_company) body.appendChild(detailRow(t('id.company'), d.id_company, { copy: d.id_company }));
+    if (d.id_address) body.appendChild(detailRow(t('id.address'), d.id_address, { copy: d.id_address }));
+  } else {
+    if (d.username) body.appendChild(detailRow(t('detail.user'), d.username, { copy: d.username }));
+    if (d.password) body.appendChild(secretRow(t('detail.password'), d.password, 'password', it, true));
+    const totp = extractTotpConfig(d);
+    if (totp) body.appendChild(totpRow());
+    if (d.url) body.appendChild(detailRow(t('detail.web'), d.url, { copy: d.url, openUrl: d.url }));
+  }
 
-  $('btn-detail-fill').onclick = () => fillItem(item);
+  if (d.passkey?.rpId) {
+    body.appendChild(detailRow(t('detail.passkey'), `${d.passkey.rpId}${d.passkey.userName ? ' · ' + d.passkey.userName : ''}`));
+  }
+  for (const cf of d.customFields || []) {
+    if (cf.hidden) body.appendChild(secretRow(cf.label || 'Campo', cf.value || '', 'custom', it));
+    else body.appendChild(detailRow(cf.label || 'Campo', cf.value || '', { copy: cf.value || '' }));
+  }
+  if (d.notes) body.appendChild(detailRow(t('detail.notes'), d.notes, { copy: d.notes }));
+  if ((d.tags || []).length) body.appendChild(detailRow(t('detail.tags'), d.tags.map(x => '#' + x).join('  ')));
+  if ((d.attachments || []).length) {
+    body.appendChild(detailRow(t('detail.attachments'), d.attachments.map(a => `${a.name} (${a.size} B)`).join('\n')));
+  }
+
+  const footer = $('detail-footer');
+  const fillBtn = $('btn-detail-fill');
+  if (tp === 'login' || tp === 'card') {
+    footer.style.display = '';
+    fillBtn.textContent = tp === 'card' ? t('detail.fillCard') : t('detail.fill');
+    fillBtn.onclick = () => fillItem(it);
+  } else {
+    footer.style.display = 'none';
+  }
 
   showScreen('screen-detail');
-  if (totp) startTotp(totp);
+  const totpCfg = extractTotpConfig(d);
+  if (tp === 'login' && totpCfg) startTotp(totpCfg);
 }
 
 $('btn-detail-back').addEventListener('click', () => showScreen('screen-main'));
+$('btn-detail-fav').addEventListener('click', async () => {
+  if (!currentItem) return;
+  const next = !currentItem.data.favorite;
+  const r = await send({ type: 'updateItem', itemId: currentItem.itemId, data: { favorite: next } });
+  if (r?.ok) {
+    currentItem = r.item;
+    await loadItems();
+    showDetail(currentItem);
+  }
+});
+$('btn-detail-edit').addEventListener('click', () => { if (currentItem) openEditor(currentItem); });
+$('btn-detail-del').addEventListener('click', async () => {
+  if (!currentItem) return;
+  if (!confirm(t('detail.confirmDel', { title: currentItem.data.title || t('untitled') }))) return;
+  const r = await send({ type: 'deleteItem', itemId: currentItem.itemId });
+  if (r?.ok) {
+    currentItem = null;
+    await loadItems();
+    showScreen('screen-main');
+  }
+});
 
-function detailRow(label, value, { copy = null, mono = false } = {}) {
+function detailRow(label, value, { copy = null, mono = false, openUrl = null } = {}) {
   const row = document.createElement('div');
   row.className = 'detail-row';
-
-  const l = document.createElement('div');
-  l.className = 'detail-label';
-  l.textContent = label;
-
-  const wrap = document.createElement('div');
-  wrap.className = 'detail-value-wrap';
-
-  const v = document.createElement('div');
-  v.className = 'detail-value' + (mono ? ' mono' : '');
-  v.textContent = value;
-  wrap.appendChild(v);
-
-  if (copy !== null) {
-    const btn = document.createElement('button');
-    btn.className = 'detail-copy-btn';
-    btn.textContent = t('actions.copy');
-    btn.addEventListener('click', () => copyText(copy, btn));
-    wrap.appendChild(btn);
+  row.innerHTML = `<div class="detail-label">${esc(label)}</div><div class="detail-value-wrap"><div class="detail-value${mono ? ' mono' : ''}"></div></div>`;
+  const wrap = row.querySelector('.detail-value-wrap');
+  wrap.querySelector('.detail-value').textContent = value;
+  if (openUrl) {
+    const b = document.createElement('button');
+    b.className = 'detail-copy-btn';
+    b.textContent = t('actions.open');
+    b.addEventListener('click', () => {
+      const target = /^https?:\/\//i.test(openUrl) ? openUrl : 'https://' + openUrl;
+      chrome.tabs.create({ url: target });
+    });
+    wrap.appendChild(b);
   }
-
-  row.appendChild(l);
-  row.appendChild(wrap);
+  if (copy !== null) {
+    const b = document.createElement('button');
+    b.className = 'detail-copy-btn';
+    b.textContent = t('actions.copy');
+    b.addEventListener('click', () => copySecret(copy, false));
+    wrap.appendChild(b);
+  }
   return row;
 }
 
-function passwordRow(password) {
+function secretRow(label, value, fieldName, it, showStrength = false) {
   const row = document.createElement('div');
   row.className = 'detail-row';
-
-  const l = document.createElement('div');
-  l.className = 'detail-label';
-  l.textContent = t('detail.password');
-
-  const wrap = document.createElement('div');
-  wrap.className = 'detail-value-wrap';
-
-  const v = document.createElement('div');
-  v.className = 'detail-value mono';
-  v.textContent = '••••••••••';
-
+  row.innerHTML = `<div class="detail-label">${esc(label)}</div><div class="detail-value-wrap"><div class="detail-value mono">••••••••••</div></div>`;
+  const wrap = row.querySelector('.detail-value-wrap');
+  const v = wrap.querySelector('.detail-value');
   let revealed = false;
-  const reveal = document.createElement('button');
-  reveal.className = 'detail-copy-btn';
-  reveal.textContent = t('actions.show');
-  reveal.addEventListener('click', () => {
+  const rev = document.createElement('button');
+  rev.className = 'detail-copy-btn';
+  rev.textContent = t('actions.show');
+  rev.addEventListener('click', () => {
     revealed = !revealed;
-    v.textContent = revealed ? password : '••••••••••';
-    reveal.textContent = revealed ? t('actions.hide') : t('actions.show');
+    v.textContent = revealed ? value : '••••••••••';
+    rev.textContent = revealed ? t('actions.hide') : t('actions.show');
+    if (revealed) send({ type: 'audit', action: 'item.secret_viewed', extra: { vault_id: it.vaultId, item_id: it.itemId, field: fieldName } });
   });
-
-  const copy = document.createElement('button');
-  copy.className = 'detail-copy-btn';
-  copy.textContent = t('actions.copy');
-  copy.addEventListener('click', () => copyText(password, copy));
-
-  wrap.appendChild(v);
-  wrap.appendChild(reveal);
-  wrap.appendChild(copy);
-  row.appendChild(l);
-  row.appendChild(wrap);
+  const cp = document.createElement('button');
+  cp.className = 'detail-copy-btn';
+  cp.textContent = t('actions.copy');
+  cp.addEventListener('click', () => {
+    copySecret(value, true);
+    send({ type: 'audit', action: 'item.secret_copied', extra: { vault_id: it.vaultId, item_id: it.itemId, field: fieldName } });
+  });
+  wrap.append(rev, cp);
+  if (showStrength) {
+    const st = passwordStrength(value);
+    const track = document.createElement('div');
+    track.className = 'strength-track';
+    const fill = document.createElement('div');
+    fill.className = 'strength-fill';
+    applyStrengthStyle(fill, st.score);
+    track.appendChild(fill);
+    row.appendChild(track);
+  }
   return row;
 }
 
 function totpRow() {
   const row = document.createElement('div');
   row.className = 'detail-row';
-
-  const l = document.createElement('div');
-  l.className = 'detail-label';
-  l.textContent = t('detail.totp');
-
-  const wrap = document.createElement('div');
-  wrap.className = 'detail-value-wrap';
-
-  const code = document.createElement('div');
-  code.className = 'detail-value mono totp-code';
-  code.id = 'totp-code';
-  code.textContent = '––– –––';
-
-  const cd = document.createElement('span');
-  cd.className = 'totp-countdown';
-  cd.id = 'totp-countdown';
-
-  const copy = document.createElement('button');
-  copy.className = 'detail-copy-btn';
-  copy.textContent = t('actions.copy');
-  copy.addEventListener('click', () => {
-    const raw = code.dataset.raw || '';
-    if (raw) copyText(raw, copy);
+  row.innerHTML = `
+    <div class="detail-label">${esc(t('detail.totp'))}</div>
+    <div class="detail-value-wrap">
+      <div class="detail-value mono totp-code" id="totp-code">––– –––</div>
+      <span class="totp-countdown" id="totp-countdown"></span>
+      <button class="detail-copy-btn" id="totp-copy">${esc(t('actions.copy'))}</button>
+    </div>
+  `;
+  row.querySelector('#totp-copy').addEventListener('click', () => {
+    const raw = $('totp-code')?.dataset.raw;
+    if (raw) copySecret(raw, true);
   });
-
-  wrap.appendChild(code);
-  wrap.appendChild(cd);
-  wrap.appendChild(copy);
-  row.appendChild(l);
-  row.appendChild(wrap);
   return row;
 }
 
-// Parse a TOTP secret from item data. The web app stores it in
-// `data.totp_secret`; also accept a raw base32 secret in `data.totp`,
-// or an `otpauth://totp/...?secret=XXX` URI in any of the three.
-function extractTotpSecret(data) {
-  const raw = (data.totp_secret || data.totp || data.otpauth || '').trim();
-  if (!raw) return null;
-  if (/^otpauth:\/\//i.test(raw)) {
-    try {
-      const u = new URL(raw);
-      const secret = u.searchParams.get('secret');
-      if (!secret) return null;
-      return {
-        secret,
-        period: parseInt(u.searchParams.get('period'), 10) || 30,
-        digits: parseInt(u.searchParams.get('digits'), 10) || 6,
-      };
-    } catch { return null; }
-  }
-  return { secret: raw, period: 30, digits: 6 };
-}
-
-function stopTotp() {
-  if (totpTimer) { clearInterval(totpTimer); totpTimer = null; }
-}
-
-async function startTotp(totp) {
-  const codeEl = $('totp-code');
-  const cdEl = $('totp-countdown');
-  if (!codeEl) return;
-
+function stopTotp() { if (totpTimer) { clearInterval(totpTimer); totpTimer = null; } }
+async function startTotp(cfg) {
   const tick = async () => {
+    const codeEl = $('totp-code');
+    const cdEl = $('totp-countdown');
+    if (!codeEl) return;
     try {
-      const { code, remaining } = await generateTOTP(totp.secret, { period: totp.period, digits: totp.digits });
+      const { code, remaining } = await generateTOTP(cfg.secret, { period: cfg.period, digits: cfg.digits });
       codeEl.dataset.raw = code;
       codeEl.textContent = code.length === 6 ? code.slice(0, 3) + ' ' + code.slice(3) : code;
-      if (cdEl) {
-        cdEl.textContent = remaining + 's';
-        cdEl.classList.toggle('totp-low', remaining <= 5);
-      }
-    } catch {
-      codeEl.textContent = t('totp.invalid');
-      if (cdEl) cdEl.textContent = '';
-    }
+      if (cdEl) { cdEl.textContent = remaining + 's'; cdEl.classList.toggle('totp-low', remaining <= 5); }
+    } catch { codeEl.textContent = t('totp.invalid'); }
   };
-
   await tick();
   totpTimer = setInterval(tick, 1000);
 }
 
-// ============================================================
-// Password generator screen
-// ============================================================
-function genOptions() {
-  return {
-    length: parseInt($('gen-length').value, 10),
-    upper: $('gen-upper').checked,
-    lower: $('gen-lower').checked,
-    digits: $('gen-digits').checked,
-    symbols: $('gen-symbols').checked,
+// --- Editor (create / edit) ---
+$('btn-new-item').addEventListener('click', () => openEditor(null));
+$('btn-edit-back').addEventListener('click', () => showScreen(editingItem ? 'screen-detail' : 'screen-main'));
+$('btn-edit-cancel').addEventListener('click', () => showScreen(editingItem ? 'screen-detail' : 'screen-main'));
+
+function setEditType(tp) {
+  editType = tp;
+  document.querySelectorAll('#edit-type-tabs .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.type === tp));
+  $('edit-fields-login').style.display = tp === 'login' ? '' : 'none';
+  $('edit-fields-card').style.display = tp === 'card' ? '' : 'none';
+  $('edit-fields-identity').style.display = tp === 'identity' ? '' : 'none';
+}
+$('edit-type-tabs').addEventListener('click', e => {
+  const b = e.target.closest('.seg-btn');
+  if (b) setEditType(b.dataset.type);
+});
+
+function openEditor(it) {
+  editingItem = it;
+  const d = it?.data || {};
+  $('edit-heading').textContent = t(it ? 'edit.editTitle' : 'edit.newTitle');
+  $('edit-error').textContent = '';
+
+  const vsel = $('edit-vault');
+  vsel.innerHTML = allVaults.map(v => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join('');
+  vsel.value = it?.vaultId || (allVaults.find(v => !v.team_id) || allVaults[0])?.id || '';
+  vsel.disabled = !!it;
+
+  setEditType(it ? itemType(d) : 'login');
+  $('edit-title').value = d.title || '';
+  $('edit-username').value = d.username || '';
+  $('edit-password').value = d.password || '';
+  $('edit-url').value = d.url || (!it && /^https?:\/\//.test(currentTabUrl) ? (() => { try { return new URL(currentTabUrl).origin; } catch { return ''; } })() : '');
+  $('edit-totp').value = d.totp_secret || '';
+  $('edit-card-holder').value = d.card_holder || '';
+  $('edit-card-number').value = d.card_number || '';
+  $('edit-card-exp').value = d.card_exp || '';
+  $('edit-card-cvv').value = d.card_cvv || '';
+  $('edit-card-brand').value = d.card_brand || '';
+  $('edit-card-pin').value = d.card_pin || '';
+  $('edit-id-fullname').value = d.id_fullname || '';
+  $('edit-id-email').value = d.id_email || '';
+  $('edit-id-phone').value = d.id_phone || '';
+  $('edit-id-company').value = d.id_company || '';
+  $('edit-id-address').value = d.id_address || '';
+  $('edit-notes').value = d.notes || '';
+  $('edit-tags').value = (d.tags || []).join(', ');
+  $('edit-fav').checked = !!d.favorite;
+  applyStrengthStyle($('edit-pw-bar'), passwordStrength($('edit-password').value).score);
+  showScreen('screen-edit');
+  $('edit-title').focus();
+}
+
+$('edit-password').addEventListener('input', e => applyStrengthStyle($('edit-pw-bar'), passwordStrength(e.target.value).score));
+$('btn-edit-gen').addEventListener('click', () => {
+  const pw = generatePassword({ length: 20 });
+  $('edit-password').value = pw;
+  applyStrengthStyle($('edit-pw-bar'), passwordStrength(pw).score);
+});
+
+$('btn-edit-save').addEventListener('click', async () => {
+  const title = $('edit-title').value.trim();
+  if (!title) { $('edit-error').textContent = t('edit.errTitle'); return; }
+  const tags = $('edit-tags').value.split(',').map(s => s.trim()).filter(Boolean);
+  const data = {
+    ...(editingItem?.data || {}),
+    type: editType,
+    title,
+    favorite: $('edit-fav').checked,
+    notes: $('edit-notes').value,
+    tags,
   };
+  if (editType === 'login') {
+    data.username = $('edit-username').value.trim();
+    data.password = $('edit-password').value;
+    data.url = $('edit-url').value.trim();
+    data.totp_secret = $('edit-totp').value.trim();
+  } else if (editType === 'card') {
+    data.card_holder = $('edit-card-holder').value.trim();
+    data.card_number = $('edit-card-number').value.trim();
+    data.card_exp = $('edit-card-exp').value.trim();
+    data.card_cvv = $('edit-card-cvv').value.trim();
+    data.card_brand = $('edit-card-brand').value.trim();
+    data.card_pin = $('edit-card-pin').value.trim();
+  } else if (editType === 'identity') {
+    data.id_fullname = $('edit-id-fullname').value.trim();
+    data.id_email = $('edit-id-email').value.trim();
+    data.id_phone = $('edit-id-phone').value.trim();
+    data.id_company = $('edit-id-company').value.trim();
+    data.id_address = $('edit-id-address').value.trim();
+  }
+  const btn = $('btn-edit-save');
+  btn.disabled = true;
+  try {
+    const r = editingItem
+      ? await send({ type: 'updateItem', itemId: editingItem.itemId, data })
+      : await send({ type: 'createItem', vaultId: $('edit-vault').value, data });
+    if (r?.error) { $('edit-error').textContent = r.error; return; }
+    await loadItems();
+    const saved = allItems.find(x => x.itemId === r.item?.itemId) || r.item;
+    if (saved) showDetail(saved);
+    else showScreen('screen-main');
+  } finally { btn.disabled = false; }
+});
+
+// --- Generator ---
+const STR_COLORS = ['#dc2626', '#f59e0b', '#eab308', '#84cc16', '#228722'];
+function applyStrengthStyle(el, score) {
+  el.style.width = ((score + 1) * 20) + '%';
+  el.style.background = STR_COLORS[score] || STR_COLORS[0];
+}
+
+function renderColoredPassword(pw) {
+  const out = $('gen-output');
+  out.innerHTML = [...pw].map(ch => {
+    if (/[0-9]/.test(ch)) return `<span class="ch-d">${esc(ch)}</span>`;
+    if (/[^a-zA-Z0-9\s]/.test(ch)) return `<span class="ch-s">${esc(ch)}</span>`;
+    return esc(ch);
+  }).join('');
+  out.dataset.raw = pw;
+  const st = passwordStrength(pw);
+  applyStrengthStyle($('gen-str-bar'), st.score);
+  $('gen-str-label').textContent = `${t('str.' + st.score)} · ${st.bits} bits`;
 }
 
 function regenerate() {
-  $('gen-output').textContent = generatePassword(genOptions());
+  const pw = genMode === 'passphrase'
+    ? generatePassphrase({
+        words: parseInt($('gen-words').value, 10),
+        separator: $('gen-sep').value,
+        capitalize: $('gen-cap').checked,
+        number: $('gen-num').checked,
+      })
+    : generatePassword({
+        length: parseInt($('gen-length').value, 10),
+        upper: $('gen-upper').checked,
+        lower: $('gen-lower').checked,
+        digits: $('gen-digits').checked,
+        symbols: $('gen-symbols').checked,
+        excludeAmbiguous: $('gen-no-ambig').checked,
+      });
+  renderColoredPassword(pw);
 }
 
-$('btn-generate').addEventListener('click', () => {
-  showScreen('screen-generator');
+$('gen-mode-tabs').addEventListener('click', e => {
+  const b = e.target.closest('.seg-btn');
+  if (!b) return;
+  genMode = b.dataset.mode;
+  document.querySelectorAll('#gen-mode-tabs .seg-btn').forEach(x => x.classList.toggle('active', x === b));
+  $('gen-opts-pw').style.display = genMode === 'password' ? '' : 'none';
+  $('gen-opts-phrase').style.display = genMode === 'passphrase' ? '' : 'none';
   regenerate();
 });
+$('btn-generate').addEventListener('click', () => { showScreen('screen-generator'); regenerate(); });
 $('btn-gen-back').addEventListener('click', () => showScreen('screen-main'));
 $('btn-gen-generate').addEventListener('click', regenerate);
 $('btn-gen-refresh').addEventListener('click', regenerate);
-$('btn-gen-copy').addEventListener('click', () => copyText($('gen-output').textContent, $('btn-gen-copy')));
-
-$('gen-length').addEventListener('input', () => {
-  $('gen-len-value').textContent = $('gen-length').value;
-  regenerate();
-});
-
+$('btn-gen-copy').addEventListener('click', () => copySecret($('gen-output').dataset.raw || '', true));
+$('gen-length').addEventListener('input', () => { $('gen-len-value').textContent = $('gen-length').value; regenerate(); });
+$('gen-words').addEventListener('input', () => { $('gen-words-value').textContent = $('gen-words').value; regenerate(); });
+$('gen-sep').addEventListener('change', regenerate);
+$('gen-cap').addEventListener('change', regenerate);
+$('gen-num').addEventListener('change', regenerate);
+$('gen-no-ambig').addEventListener('change', regenerate);
 ['gen-upper', 'gen-lower', 'gen-digits', 'gen-symbols'].forEach(id => {
   $(id).addEventListener('change', () => {
-    // Never allow every class to be off — fall back to lowercase.
     if (!$('gen-upper').checked && !$('gen-lower').checked && !$('gen-digits').checked && !$('gen-symbols').checked) {
       $('gen-lower').checked = true;
     }
@@ -638,34 +1025,28 @@ $('gen-length').addEventListener('input', () => {
 // --- Refresh ---
 $('btn-refresh').addEventListener('click', async () => {
   const btn = $('btn-refresh');
-  btn.disabled = true;
-  btn.style.opacity = '0.5';
+  btn.disabled = true; btn.style.opacity = '0.5';
   try {
-    await chrome.runtime.sendMessage({ type: 'refreshItems' });
+    await send({ type: 'refreshItems' });
     await loadItems();
-  } finally {
-    btn.disabled = false;
-    btn.style.opacity = '';
-  }
+  } finally { btn.disabled = false; btn.style.opacity = ''; }
 });
 
-// --- Helpers ---
-async function copyText(text, btn) {
+// --- Clipboard ---
+async function copySecret(text, sensitive) {
+  if (!text) return;
   try {
     await navigator.clipboard.writeText(text);
-    if (btn) {
-      const prev = btn.textContent;
-      btn.textContent = t('actions.copied');
-      setTimeout(() => { btn.textContent = prev; }, 1200);
+    const secs = currentSettings.clipboardClearSeconds ?? 30;
+    if (sensitive && secs > 0) {
+      setTimeout(() => {
+        navigator.clipboard?.readText?.().then(cur => {
+          if (cur === text) navigator.clipboard.writeText('').catch(() => {});
+        }).catch(() => {});
+      }, secs * 1000);
     }
-  } catch { /* clipboard unavailable */ }
+    toast(t('actions.copied'));
+  } catch {}
 }
 
-function esc(s) {
-  const d = document.createElement('div');
-  d.textContent = s;
-  return d.innerHTML;
-}
-
-// --- Start ---
 init();

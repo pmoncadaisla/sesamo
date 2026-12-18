@@ -544,8 +544,40 @@ func TestSSO_ExtensionRedirect(t *testing.T) {
 	}
 }
 
-// Anything that is not a chromiumapp.org extension origin is rejected before
-// the flow even starts — no open redirect for session tokens.
+func TestSSO_NativeAppRedirect(t *testing.T) {
+	env := newSSOTestEnv(t, nil)
+	nativeURL := "sesamo://auth/callback"
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/auth/sso/google/start?ext_redirect="+url.QueryEscape(nativeURL), nil)
+	w := httptest.NewRecorder()
+	env.router.ServeHTTP(w, req)
+	if w.Code != http.StatusFound {
+		t.Fatalf("start with native ext_redirect: expected 302, got %d (%s)", w.Code, w.Body.String())
+	}
+	loc, _ := url.Parse(w.Header().Get("Location"))
+	stateParam := loc.Query().Get("state")
+	state, err := oidc.ParseState([]byte(ssoTestSecret), stateParam)
+	if err != nil {
+		t.Fatalf("parsing state: %v", err)
+	}
+	env.setClaims(validClaims(state.Nonce))
+	w = httptest.NewRecorder()
+	env.router.ServeHTTP(w, httptest.NewRequest(http.MethodGet,
+		"/auth/sso/google/callback?code=code-native&state="+url.QueryEscape(stateParam), nil))
+	if w.Code != http.StatusFound {
+		t.Fatalf("callback with native ext_redirect: expected 302, got %d (%s)", w.Code, w.Body.String())
+	}
+	if target := w.Header().Get("Location"); !strings.HasPrefix(target, nativeURL+"#sso=") {
+		t.Fatalf("callback Location = %q, want prefix %q", target, nativeURL+"#sso=")
+	}
+	if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("native callback must not be cacheable, got %q", cc)
+	}
+}
+
+// Anything that is not a chromiumapp.org extension origin or the exact native
+// callback URI is rejected before the flow even starts — no open redirect.
 func TestSSO_ExtensionRedirectRejectsForeignURLs(t *testing.T) {
 	env := newSSOTestEnv(t, nil)
 	for _, bad := range []string{
@@ -555,6 +587,10 @@ func TestSSO_ExtensionRedirectRejectsForeignURLs(t *testing.T) {
 		"https://" + strings.Repeat("A", 32) + ".chromiumapp.org/",      // uppercase not in a-p
 		"https://" + strings.Repeat("a", 31) + ".chromiumapp.org/",      // wrong length
 		"https://" + strings.Repeat("a", 32) + ".chromiumapp.org/x?y=1", // query not allowed
+		"sesamo://evil/callback",
+		"sesamo://auth/callback?next=https://evil.example",
+		"sesamo://auth/callback/extra",
+		"javascript:alert(1)",
 	} {
 		req := httptest.NewRequest(http.MethodGet,
 			"/auth/sso/google/start?ext_redirect="+url.QueryEscape(bad), nil)

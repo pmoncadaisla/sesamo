@@ -13,3 +13,4 @@
 import './domain.test.mjs';
 import './totp.test.mjs';
 import './webauthn.test.mjs';
+import './generator.test.mjs';

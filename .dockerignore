@@ -14,7 +14,7 @@ vendor/
 *.swo
 /server
 /client
-desktop/
+macos/
 extension/node_modules/
 docs/
 .github/

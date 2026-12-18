@@ -2,7 +2,8 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:fillViewport="true">
+    android:fillViewport="true"
+    android:fitsSystemWindows="true">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -13,53 +14,122 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/link_title"
-            android:textSize="24sp"
+            android:text="@string/app_name"
+            android:textSize="28sp"
             android:textStyle="bold" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="6dp"
             android:text="@string/link_explainer"
             android:textColor="@color/mp_muted"
             android:textSize="14sp" />
 
-        <Button
-            android:id="@+id/link_scan_button"
+        <!-- Step 1: SSO / QR / Paste -->
+        <LinearLayout
+            android:id="@+id/link_entry_box"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
-            android:text="@string/link_scan_button" />
+            android:orientation="vertical">
 
-        <EditText
-            android:id="@+id/link_code_input"
+            <LinearLayout
+                android:id="@+id/link_sso_container"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <Button
+                android:id="@+id/link_scan_button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/link_scan_button" />
+
+            <Button
+                android:id="@+id/link_open_web_button"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/open_web" />
+
+            <EditText
+                android:id="@+id/link_code_input"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:hint="@string/link_code_hint"
+                android:importantForAutofill="no"
+                android:inputType="textNoSuggestions|textMultiLine"
+                android:maxLines="3"
+                android:textSize="13sp" />
+
+            <EditText
+                android:id="@+id/link_server_input"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:hint="@string/link_server_hint"
+                android:importantForAutofill="no"
+                android:inputType="textUri" />
+
+            <EditText
+                android:id="@+id/link_password_input"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:hint="@string/link_password_hint"
+                android:importantForAutofill="no"
+                android:inputType="textPassword" />
+
+            <Button
+                android:id="@+id/link_button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="@string/link_button" />
+        </LinearLayout>
+
+        <!-- Step 2: SSO master password -->
+        <LinearLayout
+            android:id="@+id/link_sso_unlock_box"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:hint="@string/link_code_hint"
-            android:importantForAutofill="no"
-            android:inputType="textNoSuggestions|textMultiLine"
-            android:maxLines="3"
-            android:textSize="13sp" />
+            android:layout_marginTop="24dp"
+            android:orientation="vertical"
+            android:visibility="gone">
 
-        <EditText
-            android:id="@+id/link_server_input"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:hint="@string/link_server_hint"
-            android:importantForAutofill="no"
-            android:inputType="textUri" />
+            <TextView
+                android:id="@+id/link_sso_email"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textSize="15sp"
+                android:textStyle="bold" />
 
-        <EditText
-            android:id="@+id/link_password_input"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:hint="@string/link_password_hint"
-            android:importantForAutofill="no"
-            android:inputType="textPassword" />
+            <EditText
+                android:id="@+id/link_sso_password_input"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:hint="@string/link_password_hint"
+                android:importantForAutofill="no"
+                android:inputType="textPassword" />
+
+            <Button
+                android:id="@+id/link_sso_verify_button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="@string/unlock_button" />
+
+            <Button
+                android:id="@+id/link_sso_back_button"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@android:string/cancel" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/link_status"
@@ -67,13 +137,6 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:textSize="13sp" />
-
-        <Button
-            android:id="@+id/link_button"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:text="@string/link_button" />
 
         <ProgressBar
             android:id="@+id/link_progress"

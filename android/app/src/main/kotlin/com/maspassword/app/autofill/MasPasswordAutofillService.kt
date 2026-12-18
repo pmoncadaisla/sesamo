@@ -1,7 +1,10 @@
 package com.maspassword.app.autofill
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.IntentSender
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.CancellationSignal
 import android.service.autofill.AutofillService
@@ -9,34 +12,25 @@ import android.service.autofill.Dataset
 import android.service.autofill.FillCallback
 import android.service.autofill.FillRequest
 import android.service.autofill.FillResponse
+import android.service.autofill.InlinePresentation
 import android.service.autofill.SaveCallback
+import android.service.autofill.SaveInfo
 import android.service.autofill.SaveRequest
+import android.view.View
 import android.widget.RemoteViews
+import androidx.annotation.RequiresApi
+import androidx.autofill.inline.v1.InlineSuggestionUi
 import com.maspassword.app.App
+import com.maspassword.app.Bg
 import com.maspassword.app.R
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * System autofill provider. Runs in the SAME process as the app, so it sees
- * the in-memory [com.maspassword.app.Session]:
- *
- *  - Locked (no keys in RAM — e.g. first use after boot/process death):
- *    one authenticated response, "Unlock MasPassword". Tapping it opens
- *    [AutofillAuthActivity] which asks for the master password, matches and
- *    returns the real datasets.
- *  - Unlocked + a browser-provided web domain with matches: one dataset per
- *    matching item, titled with the item name. Every dataset requires
- *    authentication (biometric / device credential confirm) before the
- *    values are released to the target app.
- *  - Unlocked, no domain or no matches (e.g. any native app): a single
- *    "Search MasPassword" authenticated entry — never an automatic
- *    suggestion. Matching is fail-closed in :core Domains, like the Chrome
- *    extension; app package names are deliberately NOT mapped to domains.
- *
- * Honest limitations (also in README): no SaveInfo (read-only client), so
- * the "save password?" bar never appears; nothing can be offered until the
- * first unlock after process start; browsers only get suggestions when they
- * report webDomain (Chrome autofill-framework compat mode).
+ * System autofill provider with:
+ *  - Inline keyboard chips (Android 11+ / API 30+, Gboard & friends) + dropdown fallback.
+ *  - Biometric unlock inside [AutofillAuthActivity] when Keystore biometric unlock is enabled.
+ *  - Fail-closed eTLD+1 matching for logins, plus manual search picker and credit cards.
+ *  - SaveInfo + [onSaveRequest] to save new/updated logins directly to the vault.
  */
 class MasPasswordAutofillService : AutofillService() {
 
@@ -48,87 +42,197 @@ class MasPasswordAutofillService : AutofillService() {
         callback: FillCallback,
     ) {
         val app = application as App
-        val structure = request.fillContexts.lastOrNull()?.structure
-            ?: return callback.onSuccess(null)
-
-        // Never offer to fill our own windows.
-        if (structure.activityComponent?.packageName == packageName) {
-            return callback.onSuccess(null)
-        }
+        val structure = request.fillContexts.lastOrNull()?.structure ?: return callback.onSuccess(null)
+        if (structure.activityComponent?.packageName == packageName) return callback.onSuccess(null)
         if (!app.store.isLinked) return callback.onSuccess(null)
 
         val parsed = ParsedStructure.parse(structure)
         if (!parsed.hasFields) return callback.onSuccess(null)
 
-        if (!app.session.isUnlocked) {
-            val response = FillResponse.Builder()
-                .setAuthentication(
-                    parsed.autofillIds,
-                    authIntent(AutofillAuthActivity.MODE_UNLOCK, parsed, itemId = null),
-                    presentation(getString(R.string.autofill_unlock_title), app.store.email.orEmpty()),
-                )
-                .build()
-            return callback.onSuccess(response)
+        val inlineSpecs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            request.inlineSuggestionsRequest?.inlinePresentationSpecs ?: emptyList()
+        } else emptyList()
+        var inlineIdx = 0
+        fun nextInline(title: String, subtitle: String?): InlinePresentation? {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || inlineIdx >= inlineSpecs.size) return null
+            val spec = inlineSpecs[inlineIdx++]
+            return buildInlinePresentation(spec, title, subtitle)
         }
 
-        val matches = app.repo.matchesForDomain(parsed.webDomain)
         val builder = FillResponse.Builder()
-        if (matches.isEmpty()) {
-            // No verified domain match: manual pick only (still authenticated).
-            builder.setAuthentication(
-                parsed.autofillIds,
-                authIntent(AutofillAuthActivity.MODE_PICK, parsed, itemId = null),
-                presentation(getString(R.string.autofill_search_title), getString(R.string.autofill_search_subtitle)),
-            )
-        } else {
+        attachSaveInfoIfApplicable(builder, parsed)
+
+        if (!app.session.isUnlocked) {
+            val title = getString(R.string.autofill_unlock_title)
+            val sub = app.store.email.orEmpty()
+            val pres = presentation(title, sub)
+            val sender = authIntent(AutofillAuthActivity.MODE_UNLOCK, parsed, itemId = null)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val inline = nextInline(title, null)
+                builder.setAuthentication(parsed.autofillIds, sender, pres, inline)
+            } else {
+                @Suppress("DEPRECATION")
+                builder.setAuthentication(parsed.autofillIds, sender, pres)
+            }
+            return callback.onSuccess(builder.build())
+        }
+
+        if (parsed.hasLoginFields) {
+            val matches = app.repo.matchesForDomain(parsed.webDomain)
             for (match in matches.take(MAX_DATASETS)) {
-                val pres = presentation(
-                    match.data.title.ifBlank { getString(R.string.item_untitled) },
-                    match.data.username,
+                val title = match.data.title.ifBlank { getString(R.string.item_untitled) }
+                val sub = match.data.username
+                builder.addDataset(
+                    makeDataset(
+                        ids = parsed.loginIds,
+                        title = title,
+                        subtitle = sub,
+                        inline = nextInline(title, sub.ifBlank { null }),
+                        auth = authIntent(AutofillAuthActivity.MODE_CONFIRM, parsed, match.itemId),
+                    ),
                 )
-                val dataset = Dataset.Builder().apply {
-                    // Values are withheld (null) until the per-dataset
-                    // authentication below releases the real Dataset.
-                    parsed.usernameId?.let { setValue(it, null, pres) }
-                    parsed.passwordId?.let { setValue(it, null, pres) }
-                    setAuthentication(
-                        authIntent(AutofillAuthActivity.MODE_CONFIRM, parsed, match.itemId),
-                    )
-                }.build()
-                builder.addDataset(dataset)
+            }
+            // Always offer a manual search chip/row for apps or mismatched domains.
+            val searchTitle = getString(R.string.autofill_search_title)
+            val searchSub = if (matches.isEmpty()) getString(R.string.autofill_search_subtitle) else getString(R.string.app_name)
+            builder.addDataset(
+                makeDataset(
+                    ids = parsed.loginIds,
+                    title = searchTitle,
+                    subtitle = searchSub,
+                    inline = nextInline(searchTitle, null),
+                    auth = authIntent(AutofillAuthActivity.MODE_PICK, parsed, itemId = null),
+                ),
+            )
+            return callback.onSuccess(builder.build())
+        }
+
+        if (parsed.hasCardFields) {
+            val cards = app.repo.cards()
+            if (cards.isEmpty()) return callback.onSuccess(null)
+            for (card in cards.take(MAX_DATASETS)) {
+                val title = card.data.title.ifBlank { getString(R.string.type_card) }
+                val sub = card.data.subtitle
+                builder.addDataset(
+                    makeDataset(
+                        ids = parsed.cardIds,
+                        title = title,
+                        subtitle = sub,
+                        inline = nextInline(title, card.data.cardLast4.takeIf { it.isNotEmpty() }?.let { "••$it" }),
+                        auth = authIntent(AutofillAuthActivity.MODE_CONFIRM_CARD, parsed, card.itemId),
+                    ),
+                )
+            }
+            return callback.onSuccess(builder.build())
+        }
+
+        callback.onSuccess(null)
+    }
+
+    override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
+        val app = application as App
+        val structure = request.fillContexts.lastOrNull()?.structure
+        if (structure == null || !app.session.isUnlocked) {
+            callback.onFailure(getString(R.string.autofill_save_locked))
+            return
+        }
+        val parsed = ParsedStructure.parse(structure)
+        if (parsed.passwordValue.isBlank()) {
+            callback.onFailure(getString(R.string.autofill_save_empty))
+            return
+        }
+        Bg.submit(work = {
+            app.repo.saveAutofillCredential(
+                webDomain = parsed.webDomain,
+                packageName = parsed.packageName,
+                username = parsed.usernameValue.trim(),
+                password = parsed.passwordValue,
+            )
+        }) { result ->
+            result.fold(
+                onSuccess = { callback.onSuccess() },
+                onFailure = { callback.onFailure(it.message ?: getString(R.string.error_generic)) },
+            )
+        }
+    }
+
+    private fun attachSaveInfoIfApplicable(builder: FillResponse.Builder, parsed: ParsedStructure) {
+        val pwId = parsed.passwordId ?: return
+        val saveBuilder = SaveInfo.Builder(
+            SaveInfo.SAVE_DATA_TYPE_USERNAME or SaveInfo.SAVE_DATA_TYPE_PASSWORD,
+            arrayOf(pwId),
+        )
+        parsed.usernameId?.let { saveBuilder.setOptionalIds(arrayOf(it)) }
+        builder.setSaveInfo(saveBuilder.build())
+    }
+
+    @Suppress("DEPRECATION")
+    private fun makeDataset(
+        ids: Array<android.view.autofill.AutofillId>,
+        title: String,
+        subtitle: String,
+        inline: InlinePresentation?,
+        auth: IntentSender,
+    ): Dataset {
+        val pres = presentation(title, subtitle)
+        val b = Dataset.Builder()
+        for (id in ids) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && inline != null) {
+                b.setValue(id, null, pres, inline)
+            } else {
+                b.setValue(id, null, pres)
             }
         }
-        callback.onSuccess(builder.build())
+        b.setAuthentication(auth)
+        return b.build()
     }
 
-    /** Read-only client: SaveInfo is never set, so this should never run. */
-    override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
-        callback.onFailure(getString(R.string.autofill_save_unsupported))
+    @RequiresApi(Build.VERSION_CODES.R)
+    @SuppressLint("RestrictedApi")
+    private fun buildInlinePresentation(
+        spec: android.widget.inline.InlinePresentationSpec,
+        title: String,
+        subtitle: String?,
+    ): InlinePresentation? {
+        return runCatching {
+            val attribution = PendingIntent.getActivity(
+                this,
+                requestCounter.incrementAndGet(),
+                Intent(this, com.maspassword.app.ui.RouterActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val contentBuilder = InlineSuggestionUi.newContentBuilder(attribution)
+                .setTitle(title)
+                .setStartIcon(Icon.createWithResource(this, R.mipmap.ic_launcher))
+            if (!subtitle.isNullOrBlank()) contentBuilder.setSubtitle(subtitle)
+            InlinePresentation(contentBuilder.build().slice, spec, false)
+        }.getOrNull()
     }
 
-    private fun authIntent(mode: String, parsed: ParsedStructure, itemId: String?): android.content.IntentSender {
+    private fun authIntent(mode: String, parsed: ParsedStructure, itemId: String?): IntentSender {
         val intent = Intent(this, AutofillAuthActivity::class.java).apply {
             putExtra(AutofillAuthActivity.EXTRA_MODE, mode)
             putExtra(AutofillAuthActivity.EXTRA_USERNAME_ID, parsed.usernameId)
             putExtra(AutofillAuthActivity.EXTRA_PASSWORD_ID, parsed.passwordId)
+            putExtra(AutofillAuthActivity.EXTRA_CARD_NUMBER_ID, parsed.cardNumberId)
+            putExtra(AutofillAuthActivity.EXTRA_CARD_HOLDER_ID, parsed.cardHolderId)
+            putExtra(AutofillAuthActivity.EXTRA_CARD_EXP_ID, parsed.cardExpId)
+            putExtra(AutofillAuthActivity.EXTRA_CARD_CVV_ID, parsed.cardCvvId)
             putExtra(AutofillAuthActivity.EXTRA_WEB_DOMAIN, parsed.webDomain)
             putExtra(AutofillAuthActivity.EXTRA_ITEM_ID, itemId)
         }
-        // MUTABLE: the autofill framework attaches its client state extras to
-        // the launched intent. Unique request codes keep intents distinct.
         val flags = PendingIntent.FLAG_CANCEL_CURRENT or
             (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-        return PendingIntent.getActivity(this, requestCounter.incrementAndGet(), intent, flags)
-            .intentSender
+        return PendingIntent.getActivity(this, requestCounter.incrementAndGet(), intent, flags).intentSender
     }
 
-    @Suppress("DEPRECATION") // RemoteViews presentations: valid on 26..34, replaced by Presentations on 33+.
     private fun presentation(title: String, subtitle: String): RemoteViews =
         RemoteViews(packageName, R.layout.autofill_dataset).apply {
             setTextViewText(R.id.af_title, title)
             if (subtitle.isBlank()) {
-                setViewVisibility(R.id.af_subtitle, android.view.View.GONE)
+                setViewVisibility(R.id.af_subtitle, View.GONE)
             } else {
+                setViewVisibility(R.id.af_subtitle, View.VISIBLE)
                 setTextViewText(R.id.af_subtitle, subtitle)
             }
         }

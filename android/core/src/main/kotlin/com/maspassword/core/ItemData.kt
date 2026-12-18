@@ -1,56 +1,159 @@
 package com.maspassword.core
 
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
-/** A custom field stored inside the encrypted blob: {label, value, hidden}. */
 data class CustomField(val label: String, val value: String, val hidden: Boolean)
 
-/**
- * An attachment stored INSIDE the encrypted blob (see web/attachments.js):
- * {name, type, size, data} where data is base64 without any "data:" prefix.
- */
 data class Attachment(val name: String, val type: String, val size: Long, val data: String)
 
+data class PasskeyInfo(
+    val rpId: String,
+    val userName: String = "",
+    val userDisplayName: String = "",
+    val createdAt: Long? = null,
+)
+
 /**
- * The decrypted item JSON, as written by `saveItem` in web/app.js. Read-only:
- * the Android app never edits items, so unknown fields (card_*, id_*, icon,
- * pwChangedAt, ...) are preserved verbatim in [raw] instead of being modeled.
- *
- * Known fields: type, title, username, password, url, notes, totp_secret,
- * tags, favorite, customFields, attachments. Types outside
- * {login, card, note, identity} normalize to "login", exactly like the web's
- * `itemType()`.
+ * Decrypted item JSON, matching `saveItem` in `web/app.js`.
+ * Supports read and write across all 4 types (`login`, `card`, `note`,
+ * `identity`). [toJson] merges over [raw] so unknown fields and passkey
+ * private JWKs survive edits untouched.
  */
 data class ItemData(
-    val type: String,
-    val title: String,
-    val username: String,
-    val password: String,
-    val url: String,
-    val notes: String,
-    val totpSecret: String,
-    val tags: List<String>,
-    val favorite: Boolean,
-    val customFields: List<CustomField>,
-    val attachments: List<Attachment>,
-    /** The original decrypted JSON, untouched. */
-    val raw: String,
+    val type: String = TYPE_LOGIN,
+    val title: String = "",
+    val username: String = "",
+    val password: String = "",
+    val url: String = "",
+    val notes: String = "",
+    val totpSecret: String = "",
+    val tags: List<String> = emptyList(),
+    val favorite: Boolean = false,
+    val customFields: List<CustomField> = emptyList(),
+    val attachments: List<Attachment> = emptyList(),
+    val raw: String = "",
+    val icon: String = "",
+    val pwChangedAt: Long? = null,
+    val passkey: PasskeyInfo? = null,
+    val cardHolder: String = "",
+    val cardNumber: String = "",
+    val cardBrand: String = "",
+    val cardExp: String = "",
+    val cardCvv: String = "",
+    val cardPin: String = "",
+    val idFullname: String = "",
+    val idEmail: String = "",
+    val idPhone: String = "",
+    val idAddress: String = "",
+    val idCompany: String = "",
 ) {
     val isLogin: Boolean get() = type == TYPE_LOGIN
+    val isCard: Boolean get() = type == TYPE_CARD
+    val isNote: Boolean get() = type == TYPE_NOTE
+    val isIdentity: Boolean get() = type == TYPE_IDENTITY
+    val hasTotp: Boolean get() = totpSecret.isNotBlank()
+    val hasPasskey: Boolean get() = !passkey?.rpId.isNullOrBlank()
+    val cardLast4: String get() = cardNumber.filter { it.isDigit() }.takeLast(4)
+
+    val subtitle: String
+        get() = when (type) {
+            TYPE_CARD -> listOf(cardBrand, if (cardLast4.isNotEmpty()) "•••• $cardLast4" else "", cardHolder)
+                .filter { it.isNotBlank() }.joinToString(" · ")
+            TYPE_IDENTITY -> idFullname.ifBlank { idEmail.ifBlank { idCompany } }
+            TYPE_NOTE -> notes.lineSequence().firstOrNull().orEmpty().take(60)
+            else -> username.ifBlank { url }
+        }
+
+    fun toJson(previousPassword: String? = null, nowMillis: Long = System.currentTimeMillis()): String {
+        val o = if (raw.isNotBlank()) runCatching { JSONObject(raw) }.getOrElse { JSONObject() } else JSONObject()
+        val normType = if (type in KNOWN_TYPES) type else TYPE_LOGIN
+        o.put("type", normType)
+        o.put("title", title)
+        o.put("favorite", favorite)
+        o.put("notes", notes)
+
+        val cleanTags = tags.map { it.trim() }.filter { it.isNotEmpty() }
+        if (cleanTags.isEmpty()) o.remove("tags") else o.put("tags", JSONArray(cleanTags))
+
+        val cleanIcon = icon.trim()
+        if (cleanIcon.isEmpty()) o.remove("icon") else o.put("icon", cleanIcon.take(4))
+
+        when (normType) {
+            TYPE_LOGIN -> {
+                o.put("username", username)
+                o.put("password", password)
+                o.put("url", url)
+                val cleanTotp = totpSecret.trim()
+                if (cleanTotp.isEmpty()) o.remove("totp_secret") else o.put("totp_secret", cleanTotp)
+                if (password.isNotEmpty() && previousPassword != null && password != previousPassword) {
+                    o.put("pwChangedAt", nowMillis)
+                } else if (pwChangedAt != null) {
+                    o.put("pwChangedAt", pwChangedAt)
+                } else if (password.isNotEmpty() && previousPassword == null) {
+                    o.put("pwChangedAt", nowMillis)
+                }
+            }
+            TYPE_CARD -> {
+                o.put("card_holder", cardHolder)
+                o.put("card_number", cardNumber)
+                o.put("card_brand", cardBrand)
+                o.put("card_exp", cardExp)
+                o.put("card_cvv", cardCvv)
+                o.put("card_pin", cardPin)
+            }
+            TYPE_IDENTITY -> {
+                o.put("id_fullname", idFullname)
+                o.put("id_email", idEmail)
+                o.put("id_phone", idPhone)
+                o.put("id_address", idAddress)
+                o.put("id_company", idCompany)
+            }
+        }
+
+        val cleanCf = customFields.filter { it.label.isNotEmpty() || it.value.isNotEmpty() }
+        if (cleanCf.isEmpty()) {
+            o.remove("customFields")
+        } else {
+            val arr = JSONArray()
+            for (cf in cleanCf) {
+                arr.put(JSONObject().put("label", cf.label).put("value", cf.value).put("hidden", cf.hidden))
+            }
+            o.put("customFields", arr)
+        }
+        return o.toString()
+    }
+
+    /** Case-insensitive search across display fields (never searches password/CVV/PIN). */
+    fun matchesQuery(query: String): Boolean {
+        if (query.isBlank()) return true
+        val q = query.trim().lowercase()
+        return title.lowercase().contains(q) ||
+            username.lowercase().contains(q) ||
+            url.lowercase().contains(q) ||
+            notes.lowercase().contains(q) ||
+            cardHolder.lowercase().contains(q) ||
+            cardBrand.lowercase().contains(q) ||
+            idFullname.lowercase().contains(q) ||
+            idEmail.lowercase().contains(q) ||
+            idCompany.lowercase().contains(q) ||
+            tags.any { it.lowercase().contains(q) }
+    }
 
     companion object {
         const val TYPE_LOGIN = "login"
-        val KNOWN_TYPES = setOf("login", "card", "note", "identity")
+        const val TYPE_CARD = "card"
+        const val TYPE_NOTE = "note"
+        const val TYPE_IDENTITY = "identity"
+        val KNOWN_TYPES = setOf(TYPE_LOGIN, TYPE_CARD, TYPE_NOTE, TYPE_IDENTITY)
 
-        /** Parse decrypted item JSON. Throws [IllegalArgumentException] if not a JSON object. */
         fun fromJson(json: String): ItemData {
             val o = try {
                 JSONObject(json)
             } catch (e: JSONException) {
                 throw IllegalArgumentException("item data is not a JSON object", e)
             }
-
             fun str(name: String): String = if (o.isNull(name)) "" else o.optString(name)
 
             val rawType = str("type")
@@ -93,6 +196,18 @@ data class ItemData(
                 }
             }
 
+            val passkey = o.optJSONObject("passkey")?.let { pk ->
+                val rpId = if (pk.isNull("rpId")) "" else pk.optString("rpId")
+                if (rpId.isBlank()) null else PasskeyInfo(
+                    rpId = rpId,
+                    userName = if (pk.isNull("userName")) "" else pk.optString("userName"),
+                    userDisplayName = if (pk.isNull("userDisplayName")) "" else pk.optString("userDisplayName"),
+                    createdAt = pk.optLong("createdAt", 0L).takeIf { it > 0L },
+                )
+            }
+
+            val pwChanged = o.optLong("pwChangedAt", 0L).takeIf { it > 0L }
+
             return ItemData(
                 type = type,
                 title = str("title"),
@@ -106,18 +221,21 @@ data class ItemData(
                 customFields = customFields,
                 attachments = attachments,
                 raw = json,
+                icon = str("icon"),
+                pwChangedAt = pwChanged,
+                passkey = passkey,
+                cardHolder = str("card_holder"),
+                cardNumber = str("card_number"),
+                cardBrand = str("card_brand"),
+                cardExp = str("card_exp"),
+                cardCvv = str("card_cvv"),
+                cardPin = str("card_pin"),
+                idFullname = str("id_fullname"),
+                idEmail = str("id_email"),
+                idPhone = str("id_phone"),
+                idAddress = str("id_address"),
+                idCompany = str("id_company"),
             )
         }
-    }
-
-    /** Case-insensitive search across title/username/url/notes/tags. */
-    fun matchesQuery(query: String): Boolean {
-        if (query.isBlank()) return true
-        val q = query.trim().lowercase()
-        return title.lowercase().contains(q) ||
-            username.lowercase().contains(q) ||
-            url.lowercase().contains(q) ||
-            notes.lowercase().contains(q) ||
-            tags.any { it.lowercase().contains(q) }
     }
 }

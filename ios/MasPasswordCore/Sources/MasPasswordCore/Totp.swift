@@ -1,28 +1,33 @@
 import Foundation
 
 /// RFC 6238 TOTP, matching `generateTOTP` in web/crypto.js:
-/// HMAC-SHA1, 30-second period, 6 digits, Base32 secret.
-///
-/// The Base32 decoder (see Base32.swift) mirrors the web one exactly:
-/// whitespace, '=' padding and '-' separators are stripped, input is
-/// uppercased, other non-alphabet characters are skipped, and trailing bits
-/// that do not fill a byte are dropped.
-///
-/// HMAC-SHA1 uses the pure-Swift implementation (PureCrypto) so behavior is
-/// identical on every test platform; it is pinned by the RFC 6238 vectors.
+/// HMAC-SHA1, 30-second period, 6 digits, Base32 secret or `otpauth://` URI.
 public enum Totp {
 
     public static let defaultPeriodSeconds = 30
     public static let defaultDigits = 6
 
-    /// A generated code plus how many seconds it remains valid.
+    public struct Config: Equatable, Sendable {
+        public let secret: String
+        public let periodSeconds: Int
+        public let digits: Int
+
+        public init(secret: String, periodSeconds: Int = defaultPeriodSeconds, digits: Int = defaultDigits) {
+            self.secret = secret
+            self.periodSeconds = periodSeconds
+            self.digits = digits
+        }
+    }
+
     public struct Code: Equatable, Sendable {
         public let code: String
         public let remainingSeconds: Int
+        public let periodSeconds: Int
 
-        public init(code: String, remainingSeconds: Int) {
+        public init(code: String, remainingSeconds: Int, periodSeconds: Int = defaultPeriodSeconds) {
             self.code = code
             self.remainingSeconds = remainingSeconds
+            self.periodSeconds = periodSeconds
         }
     }
 
@@ -32,24 +37,58 @@ public enum Totp {
         case invalidDigits
     }
 
-    /// Generate the code for `unixSeconds` (defaults to now). The counter is
-    /// encoded as 8-byte big-endian; the web writes only the low 32 bits,
-    /// which is identical for any timestamp before the year ~6000.
+    /// Parse either a raw Base32 secret or an `otpauth://totp/...` URI.
+    public static func parseInput(_ raw: String) -> Config? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.lowercased().hasPrefix("otpauth://") {
+            guard let comps = URLComponents(string: trimmed),
+                  let items = comps.queryItems,
+                  let secret = items.first(where: { $0.name.lowercased() == "secret" })?.value?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !secret.isEmpty else {
+                return nil
+            }
+            let period = items.first(where: { $0.name.lowercased() == "period" })?.value.flatMap(Int.init)
+            let digits = items.first(where: { $0.name.lowercased() == "digits" })?.value.flatMap(Int.init)
+            return Config(
+                secret: secret,
+                periodSeconds: (period ?? 0) > 0 ? period! : defaultPeriodSeconds,
+                digits: (6...8).contains(digits ?? 0) ? digits! : defaultDigits
+            )
+        }
+        return Config(secret: trimmed)
+    }
+
     public static func generate(
         secret: String,
         unixSeconds: Int64 = Int64(Date().timeIntervalSince1970),
         periodSeconds: Int = defaultPeriodSeconds,
         digits: Int = defaultDigits
     ) throws -> Code {
-        guard periodSeconds > 0 else { throw TotpError.invalidPeriod }
-        guard (6...8).contains(digits) else { throw TotpError.invalidDigits }
-        let keyBytes = Base32.decode(secret)
+        let trimmed = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effSecret: String
+        let effPeriod: Int
+        let effDigits: Int
+        if trimmed.lowercased().hasPrefix("otpauth://") {
+            guard let cfg = parseInput(trimmed) else { throw TotpError.emptySecret }
+            effSecret = cfg.secret
+            effPeriod = periodSeconds == defaultPeriodSeconds ? cfg.periodSeconds : periodSeconds
+            effDigits = digits == defaultDigits ? cfg.digits : digits
+        } else {
+            effSecret = trimmed
+            effPeriod = periodSeconds
+            effDigits = digits
+        }
+
+        guard effPeriod > 0 else { throw TotpError.invalidPeriod }
+        guard (6...8).contains(effDigits) else { throw TotpError.invalidDigits }
+        let keyBytes = Base32.decode(effSecret)
         guard !keyBytes.isEmpty else { throw TotpError.emptySecret }
 
-        // Clamp pathological pre-1970 clocks instead of trapping.
         let seconds = UInt64(max(0, unixSeconds))
-        let counter = seconds / UInt64(periodSeconds)
-        let remaining = periodSeconds - Int(seconds % UInt64(periodSeconds))
+        let counter = seconds / UInt64(effPeriod)
+        let remaining = effPeriod - Int(seconds % UInt64(effPeriod))
 
         var counterBytes = Data(capacity: 8)
         for shift in stride(from: 56, through: 0, by: -8) {
@@ -57,8 +96,6 @@ public enum Totp {
         }
 
         let hmac = [UInt8](PureCrypto.hmacSHA1(key: keyBytes, message: counterBytes))
-
-        // RFC 4226 dynamic truncation.
         let offset = Int(hmac[hmac.count - 1] & 0x0f)
         let binary = (UInt32(hmac[offset] & 0x7f) << 24)
             | (UInt32(hmac[offset + 1]) << 16)
@@ -66,8 +103,8 @@ public enum Totp {
             | UInt32(hmac[offset + 3])
 
         var modulus: UInt32 = 1
-        for _ in 0..<digits { modulus *= 10 }
-        let code = String(format: "%0\(digits)d", binary % modulus)
-        return Code(code: code, remainingSeconds: remaining)
+        for _ in 0..<effDigits { modulus *= 10 }
+        let code = String(format: "%0\(effDigits)d", binary % modulus)
+        return Code(code: code, remainingSeconds: remaining, periodSeconds: effPeriod)
     }
 }

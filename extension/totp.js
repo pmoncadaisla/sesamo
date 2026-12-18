@@ -1,24 +1,21 @@
 // ============================================================
 // Sésamo — RFC 6238 TOTP (dependency-free)
 //
-// Uses the Web Crypto API (crypto.subtle) HMAC-SHA1, available in
-// extension popups and in Node v22. No external dependencies.
+// Uses Web Crypto HMAC-SHA1/SHA-256/SHA-512, available in MV3
+// service workers, popups, and Node v22.
 // ============================================================
 
 const B32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
-// Decode an RFC 4648 base32 string into bytes. Case-insensitive,
-// tolerant of spaces, padding (`=`) and separators (e.g. dashes),
-// which are simply skipped.
 export function base32Decode(str) {
   if (typeof str !== 'string') return new Uint8Array(0);
-  const clean = str.toUpperCase().replace(/[=\s]/g, '');
+  const clean = str.toUpperCase().replace(/[=\s-]/g, '');
   let bits = 0;
   let value = 0;
   const out = [];
   for (const ch of clean) {
     const idx = B32_ALPHABET.indexOf(ch);
-    if (idx === -1) continue; // skip anything outside the alphabet
+    if (idx === -1) continue;
     value = (value << 5) | idx;
     bits += 5;
     if (bits >= 8) {
@@ -29,7 +26,6 @@ export function base32Decode(str) {
   return new Uint8Array(out);
 }
 
-// 8-byte big-endian counter (RFC 4226 moving factor).
 function counterBytes(counter) {
   const buf = new Uint8Array(8);
   let c = counter;
@@ -40,23 +36,52 @@ function counterBytes(counter) {
   return buf;
 }
 
-// Generate the current TOTP code.
-//   secret : base32-encoded shared secret
-//   period : time step in seconds (default 30)
-//   digits : number of output digits (default 6)
-//   t      : "current" time in ms (default Date.now())
-// Returns { code: zero-padded string, remaining: seconds left in step }.
+export function parseTotpInput(raw) {
+  const s = (raw || '').trim();
+  if (!s) return null;
+  if (/^otpauth:\/\//i.test(s)) {
+    try {
+      const u = new URL(s);
+      const secret = (u.searchParams.get('secret') || '').trim();
+      if (!secret) return null;
+      const period = parseInt(u.searchParams.get('period'), 10);
+      const digits = parseInt(u.searchParams.get('digits'), 10);
+      return {
+        secret,
+        period: period > 0 ? period : 30,
+        digits: digits >= 6 && digits <= 8 ? digits : 6,
+      };
+    } catch {
+      return null;
+    }
+  }
+  return { secret: s, period: 30, digits: 6 };
+}
+
+export function extractTotpConfig(data) {
+  if (!data) return null;
+  return parseTotpInput(data.totp_secret || data.totp || data.otpauth || '');
+}
+
 export async function generateTOTP(secret, { period = 30, digits = 6, t = Date.now() } = {}) {
-  const keyBytes = base32Decode(secret);
+  const parsed = typeof secret === 'string' && /^otpauth:\/\//i.test(secret.trim())
+    ? parseTotpInput(secret)
+    : { secret, period, digits };
+  if (!parsed || !parsed.secret) throw new Error('Empty TOTP secret');
+
+  const keyBytes = base32Decode(parsed.secret);
+  if (!keyBytes.length) throw new Error('Invalid base32 TOTP secret');
+
+  const step = parsed.period || period;
+  const outDigits = parsed.digits || digits;
   const seconds = Math.floor(t / 1000);
-  const counter = Math.floor(seconds / period);
+  const counter = Math.floor(seconds / step);
 
   const key = await crypto.subtle.importKey(
     'raw', keyBytes, { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']
   );
   const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, counterBytes(counter)));
 
-  // RFC 4226 dynamic truncation.
   const offset = sig[sig.length - 1] & 0x0f;
   const bin =
     ((sig[offset] & 0x7f) << 24) |
@@ -64,12 +89,11 @@ export async function generateTOTP(secret, { period = 30, digits = 6, t = Date.n
     ((sig[offset + 2] & 0xff) << 8) |
     (sig[offset + 3] & 0xff);
 
-  const code = String(bin % (10 ** digits)).padStart(digits, '0');
-  const remaining = period - (seconds % period);
-  return { code, remaining };
+  const code = String(bin % (10 ** outDigits)).padStart(outDigits, '0');
+  const remaining = step - (seconds % step);
+  return { code, remaining, period: step };
 }
 
-// Defensive global exposure for non-module consumers.
 if (typeof self !== 'undefined') {
-  self.MP_totp = { base32Decode, generateTOTP };
+  self.MP_totp = { base32Decode, generateTOTP, parseTotpInput, extractTotpConfig };
 }

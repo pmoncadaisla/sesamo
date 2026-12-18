@@ -62,6 +62,53 @@ public enum ApiModels {
         }
     }
 
+    public struct SsoProvider: Equatable, Sendable, Identifiable {
+        public let id: String
+        public let name: String
+
+        public init(id: String, name: String) {
+            self.id = id
+            self.name = name
+        }
+    }
+
+    public struct AuthMode: Equatable, Sendable {
+        public let defaultTheme: String
+        public let version: String
+        public let passwordLogin: Bool
+        public let nativeSso: Bool
+        public let requireInvitation: Bool
+        public let ssoProviders: [SsoProvider]
+
+        public init(
+            defaultTheme: String = "orange",
+            version: String = "",
+            passwordLogin: Bool = false,
+            nativeSso: Bool = false,
+            requireInvitation: Bool = false,
+            ssoProviders: [SsoProvider] = []
+        ) {
+            self.defaultTheme = defaultTheme
+            self.version = version
+            self.passwordLogin = passwordLogin
+            self.nativeSso = nativeSso
+            self.requireInvitation = requireInvitation
+            self.ssoProviders = ssoProviders
+        }
+    }
+
+    public struct CreatedDevice: Equatable, Sendable {
+        public let id: String
+        public let name: String
+        public let token: String
+
+        public init(id: String, name: String, token: String) {
+            self.id = id
+            self.name = name
+            self.token = token
+        }
+    }
+
     public struct ApiError: Equatable, Sendable {
         public let code: String
         public let message: String
@@ -93,6 +140,38 @@ public enum ApiModels {
 
     public static func parseItems(_ json: String) throws -> [EncryptedItem] {
         try parseArray(json, of: RawItemRow.self, what: "items").map(\.value)
+    }
+
+    public static func parseAuthMode(_ json: String) throws -> AuthMode {
+        guard let data = json.data(using: .utf8),
+              let raw = try? JSONDecoder().decode(RawAuthMode.self, from: data) else {
+            throw ParseError.notAnObject("auth mode")
+        }
+        return raw.value
+    }
+
+    public static func parseCreatedDevice(_ json: String) throws -> CreatedDevice {
+        guard let data = json.data(using: .utf8),
+              let raw = try? JSONDecoder().decode(RawCreatedDevice.self, from: data) else {
+            throw ParseError.notAnObject("device")
+        }
+        return raw.value
+    }
+
+    public static func parseVault(_ json: String) throws -> VaultSummary {
+        guard let data = json.data(using: .utf8),
+              let raw = try? JSONDecoder().decode(RawVault.self, from: data) else {
+            throw ParseError.notAnObject("vault")
+        }
+        return raw.value
+    }
+
+    public static func parseItem(_ json: String) throws -> EncryptedItem {
+        guard let data = json.data(using: .utf8),
+              let raw = try? JSONDecoder().decode(RawItemRow.self, from: data) else {
+            throw ParseError.notAnObject("item")
+        }
+        return raw.value
     }
 
     public static func parseVaultKey(_ json: String) throws -> String {
@@ -202,6 +281,58 @@ public enum ApiModels {
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             encryptedVaultKey = c.lenientString(.encryptedVaultKey)
+        }
+    }
+
+    private struct RawAuthMode: Decodable {
+        let value: AuthMode
+
+        private enum CodingKeys: String, CodingKey {
+            case defaultTheme = "default_theme"
+            case version
+            case passwordLogin = "password_login"
+            case nativeSso = "native_sso"
+            case requireInvitation = "require_invitation"
+            case ssoProviders = "sso_providers"
+        }
+
+        struct RawProvider: Decodable {
+            let id: String
+            let name: String
+            private enum CodingKeys: String, CodingKey { case id, name }
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                id = c.lenientString(.id)
+                name = c.lenientString(.name)
+            }
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let providers = c.lenientArray(RawProvider.self, .ssoProviders)
+                .filter { !$0.id.isEmpty }
+                .map { SsoProvider(id: $0.id, name: $0.name.isEmpty ? $0.id : $0.name) }
+            value = AuthMode(
+                defaultTheme: c.lenientString(.defaultTheme),
+                version: c.lenientString(.version),
+                passwordLogin: c.lenientBool(.passwordLogin),
+                nativeSso: c.lenientBool(.nativeSso),
+                requireInvitation: c.lenientBool(.requireInvitation),
+                ssoProviders: providers
+            )
+        }
+    }
+
+    private struct RawCreatedDevice: Decodable {
+        let value: CreatedDevice
+        private enum CodingKeys: String, CodingKey { case id, name, token }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            value = CreatedDevice(
+                id: c.lenientString(.id),
+                name: c.lenientString(.name),
+                token: c.lenientString(.token)
+            )
         }
     }
 

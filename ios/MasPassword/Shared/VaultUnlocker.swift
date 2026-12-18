@@ -2,31 +2,24 @@ import Foundation
 import Security
 import MasPasswordCore
 
-/// A vault whose key has been resolved, with its decrypted display name.
-struct UnlockedVault: Identifiable, Equatable {
+struct UnlockedVault: Identifiable, Equatable, Hashable, Sendable {
     let id: String
     let name: String
     let isShared: Bool
 }
 
-/// A decrypted item (metadata + parsed plaintext).
-struct DecryptedItem: Identifiable, Equatable {
+struct DecryptedItem: Identifiable, Equatable, Sendable {
     let id: String
     let vaultId: String
+    let version: Int
     let data: ItemData
 }
 
-/// Everything derived from the master password. Lives ONLY in RAM: it is
-/// never serialized, never written to keychain/disk, and dropped on lock.
-/// Process death therefore always requires re-entering the master password.
-final class UnlockedSession {
+/// In-RAM decrypted session. Dropped completely on lock.
+final class UnlockedSession: @unchecked Sendable {
     let email: String
-    /// PBKDF2-derived AES key — also the personal-vault key.
-    private let derivedKey: Data
-    /// RSA private key (unwraps shared-vault keys); nil when the account has
-    /// no shared-vault crypto set up.
+    private(set) var derivedKey: Data
     private let privateKey: SecKey?
-    /// Resolved AES key per vault id.
     private var vaultKeys: [String: Data] = [:]
 
     private(set) var vaults: [UnlockedVault] = []
@@ -38,22 +31,50 @@ final class UnlockedSession {
         self.privateKey = privateKey
     }
 
+    deinit {
+        wipe()
+    }
+
+    func wipe() {
+        if !derivedKey.isEmpty {
+            derivedKey.resetBytes(in: 0..<derivedKey.count)
+        }
+        let keys = Array(vaultKeys.keys)
+        for k in keys {
+            if let n = vaultKeys[k]?.count, n > 0 {
+                vaultKeys[k]?.resetBytes(in: 0..<n)
+            }
+        }
+        vaultKeys.removeAll()
+        itemsByVault.removeAll()
+        vaults.removeAll()
+    }
+
     var allItems: [DecryptedItem] {
-        itemsByVault.values.flatMap { $0 }
+        itemsByVault.values.flatMap { $0 }.sorted(by: Self.itemSort)
     }
 
     func items(inVault vaultId: String) -> [DecryptedItem] {
         itemsByVault[vaultId] ?? []
     }
 
+    func item(withId id: String) -> DecryptedItem? {
+        for list in itemsByVault.values {
+            if let found = list.first(where: { $0.id == id }) { return found }
+        }
+        return nil
+    }
+
     func vaultName(_ vaultId: String) -> String {
         vaults.first { $0.id == vaultId }?.name ?? ""
     }
 
-    /// (Re-)decrypt the whole cache with the in-RAM keys. Called at unlock
-    /// and again after every sync. Vaults whose key cannot be resolved or
-    /// whose blobs fail to decrypt are dropped (fail closed) — a partial
-    /// cache never produces garbage rows.
+    func key(forVault vaultId: String) -> Data? {
+        if let cached = vaultKeys[vaultId] { return cached }
+        if let v = vaults.first(where: { $0.id == vaultId }), !v.isShared { return derivedKey }
+        return nil
+    }
+
     func applyCache(_ cache: VaultCache) {
         var newVaults: [UnlockedVault] = []
         var newItems: [String: [DecryptedItem]] = [:]
@@ -69,27 +90,29 @@ final class UnlockedSession {
             guard let plaintext = try? VaultCrypto.decrypt(key: key, encoded: item.dataEncrypted),
                   let data = try? ItemData.fromJson(plaintext) else { continue }
             newItems[item.vaultId, default: []].append(
-                DecryptedItem(id: item.id, vaultId: item.vaultId, data: data))
+                DecryptedItem(id: item.id, vaultId: item.vaultId, version: item.version, data: data))
         }
 
         for vaultId in newItems.keys {
-            newItems[vaultId]?.sort {
-                $0.data.title.localizedCaseInsensitiveCompare($1.data.title) == .orderedAscending
-            }
+            newItems[vaultId]?.sort(by: Self.itemSort)
         }
 
-        vaults = newVaults.sorted { (a, b) in
-            if a.isShared != b.isShared { return !a.isShared } // personal first
+        vaults = newVaults.sorted { a, b in
+            if a.isShared != b.isShared { return !a.isShared }
             return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
         }
         itemsByVault = newItems
+    }
+
+    private static func itemSort(_ a: DecryptedItem, _ b: DecryptedItem) -> Bool {
+        if a.data.favorite != b.data.favorite { return a.data.favorite }
+        return a.data.title.localizedCaseInsensitiveCompare(b.data.title) == .orderedAscending
     }
 
     private func resolveKey(for vault: VaultCache.CachedVault) -> Data? {
         if let cached = vaultKeys[vault.id] { return cached }
         let key: Data?
         if vault.teamId == nil {
-            // Personal vault: the derived key itself (web behavior).
             key = derivedKey
         } else if let wrapped = vault.encryptedVaultKey, let privateKey {
             key = try? RsaKeys.unwrapVaultKey(privateKey: privateKey, encryptedVaultKey: wrapped)
@@ -100,8 +123,6 @@ final class UnlockedSession {
         return key
     }
 
-    /// QuickType identity rows: (registrable domain, username, item id) for
-    /// every decrypted LOGIN item that has a usable URL and a username.
     func credentialIdentityRows() -> [(domain: String, username: String, recordId: String)] {
         allItems.compactMap { item in
             guard item.data.isLogin, !item.data.username.isEmpty,
@@ -109,26 +130,28 @@ final class UnlockedSession {
             return (domain, item.data.username, item.id)
         }
     }
+
+    func securityAudit() -> SecurityAuditReport {
+        SecurityAuditReport.analyze(items: allItems.map { ($0.id, $0.data) })
+    }
 }
 
 enum VaultUnlocker {
 
     enum UnlockError: Error, Equatable {
-        /// GCM tag mismatch opening encrypted_private_key = wrong password.
         case wrongMasterPassword
-        /// The account has not completed encryption setup in the web app.
         case encryptionNotSetUp
         case noCache
     }
 
-    /// Derive the key and verify the master password by decrypting
-    /// `encrypted_private_key` — the ONLY password check that exists.
-    /// Returns a fully decrypted in-RAM session.
     static func unlock(cache: VaultCache, masterPassword: String) throws -> UnlockedSession {
         guard !cache.encryptedPrivateKey.isEmpty else { throw UnlockError.encryptionNotSetUp }
-
         let derivedKey = try VaultCrypto.deriveKey(masterPassword: masterPassword, email: cache.email)
+        return try unlock(cache: cache, derivedKey: derivedKey)
+    }
 
+    static func unlock(cache: VaultCache, derivedKey: Data) throws -> UnlockedSession {
+        guard !cache.encryptedPrivateKey.isEmpty else { throw UnlockError.encryptionNotSetUp }
         let privateKey: SecKey
         do {
             privateKey = try RsaKeys.decryptPrivateKey(derivedKey: derivedKey,
@@ -136,7 +159,6 @@ enum VaultUnlocker {
         } catch CryptoError.decryptionFailed {
             throw UnlockError.wrongMasterPassword
         }
-
         let session = UnlockedSession(email: cache.email, derivedKey: derivedKey, privateKey: privateKey)
         session.applyCache(cache)
         return session

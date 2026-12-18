@@ -1,26 +1,32 @@
 package com.maspassword.app.ui
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.method.PasswordTransformationMethod
+import android.view.Menu
+import android.view.MenuItem
 import android.view.View
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.Toolbar
 import com.maspassword.app.App
+import com.maspassword.app.Bg
 import com.maspassword.app.R
 import com.maspassword.app.Session
+import com.maspassword.core.PasswordStrength
 import com.maspassword.core.Totp
 
 /**
- * Read-only item detail: copy username/password (sensitive clipboard),
- * reveal toggle, live RFC 6238 TOTP with countdown, notes, custom fields,
- * tags and attachment metadata. Renders exclusively from the in-memory
- * snapshot — nothing is fetched or written here.
+ * Full item detail for all 4 types (login, card, note, identity), live TOTP,
+ * password reveal & strength, passkey metadata, custom fields, tags, edit & delete.
  */
 class ItemDetailActivity : AppCompatActivity() {
 
@@ -30,135 +36,30 @@ class ItemDetailActivity : AppCompatActivity() {
 
     private val totpHandler = Handler(Looper.getMainLooper())
     private var totpTick: Runnable? = null
+    private var itemId: String = ""
     private var item: Session.DecryptedItem? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val app = App.from(this)
-        val found = app.session.findItem(intent.getStringExtra(EXTRA_ITEM_ID).orEmpty())
-        if (!app.session.isUnlocked || found == null) {
-            finish() // locked meanwhile (or stale id): never render without keys
-            return
-        }
-        item = found
+        itemId = intent.getStringExtra(EXTRA_ITEM_ID).orEmpty()
         setContentView(R.layout.activity_item_detail)
-        render(found)
-    }
-
-    private fun render(item: Session.DecryptedItem) {
-        val d = item.data
-        findViewById<TextView>(R.id.detail_title).text =
-            d.title.ifBlank { getString(R.string.item_untitled) }
-        findViewById<TextView>(R.id.detail_vault).text =
-            getString(R.string.detail_vault, item.vaultName, typeLabel(d.type))
-
-        // Username
-        bindCopyRow(R.id.detail_username_row, R.id.detail_username, R.id.detail_username_copy,
-            d.username, getString(R.string.field_username), sensitive = false)
-
-        // Password (masked + reveal + sensitive copy)
-        val pwRow = findViewById<View>(R.id.detail_password_row)
-        if (d.password.isBlank()) {
-            pwRow.visibility = View.GONE
-        } else {
-            val pwText = findViewById<TextView>(R.id.detail_password)
-            pwText.text = d.password
-            pwText.transformationMethod = PasswordTransformationMethod.getInstance()
-            findViewById<ImageButton>(R.id.detail_password_reveal).setOnClickListener {
-                pwText.transformationMethod =
-                    if (pwText.transformationMethod == null) PasswordTransformationMethod.getInstance()
-                    else null
-            }
-            findViewById<ImageButton>(R.id.detail_password_copy).setOnClickListener {
-                ClipboardX.copy(this, getString(R.string.field_password), d.password, sensitive = true)
-                toast(R.string.copied_sensitive)
-            }
-        }
-
-        // URL
-        bindCopyRow(R.id.detail_url_row, R.id.detail_url, R.id.detail_url_copy,
-            d.url, getString(R.string.field_url), sensitive = false)
-
-        // TOTP
-        val totpRow = findViewById<View>(R.id.detail_totp_row)
-        if (d.totpSecret.isBlank()) {
-            totpRow.visibility = View.GONE
-        } else {
-            findViewById<TextView>(R.id.detail_totp_code).setOnClickListener {
-                runCatching { Totp.generate(d.totpSecret) }.onSuccess {
-                    ClipboardX.copy(this, getString(R.string.field_totp), it.code, sensitive = true)
-                    toast(R.string.copied_sensitive)
-                }
-            }
-        }
-
-        // Notes
-        val notesRow = findViewById<View>(R.id.detail_notes_row)
-        if (d.notes.isBlank()) notesRow.visibility = View.GONE
-        else findViewById<TextView>(R.id.detail_notes).text = d.notes
-
-        // Tags
-        val tagsRow = findViewById<View>(R.id.detail_tags_row)
-        if (d.tags.isEmpty()) tagsRow.visibility = View.GONE
-        else findViewById<TextView>(R.id.detail_tags).text = d.tags.joinToString("   ") { "#$it" }
-
-        // Custom fields (hidden ones masked until tapped)
-        val cfContainer = findViewById<LinearLayout>(R.id.detail_custom_fields)
-        if (d.customFields.isEmpty()) {
-            findViewById<View>(R.id.detail_custom_fields_row).visibility = View.GONE
-        } else {
-            for (cf in d.customFields) {
-                val row = layoutInflater.inflate(R.layout.row_custom_field, cfContainer, false)
-                row.findViewById<TextView>(R.id.cf_label).text =
-                    cf.label.ifBlank { getString(R.string.field_custom) }
-                val valueView = row.findViewById<TextView>(R.id.cf_value)
-                valueView.text = cf.value
-                if (cf.hidden) {
-                    valueView.transformationMethod = PasswordTransformationMethod.getInstance()
-                    valueView.setOnClickListener {
-                        valueView.transformationMethod =
-                            if (valueView.transformationMethod == null) PasswordTransformationMethod.getInstance()
-                            else null
-                    }
-                }
-                row.findViewById<ImageButton>(R.id.cf_copy).setOnClickListener {
-                    ClipboardX.copy(this, cf.label, cf.value, sensitive = cf.hidden)
-                    toast(if (cf.hidden) R.string.copied_sensitive else R.string.copied)
-                }
-                cfContainer.addView(row)
-            }
-        }
-
-        // Attachments: metadata only. They live INSIDE the encrypted blob; the
-        // app intentionally does not export files (see README limitations).
-        val attRow = findViewById<View>(R.id.detail_attachments_row)
-        if (d.attachments.isEmpty()) {
-            attRow.visibility = View.GONE
-        } else {
-            findViewById<TextView>(R.id.detail_attachments).text =
-                d.attachments.joinToString("\n") { "${it.name}  (${formatSize(it.size)})" }
-        }
-    }
-
-    private fun bindCopyRow(
-        rowId: Int, textId: Int, copyId: Int, value: String, label: String, sensitive: Boolean,
-    ) {
-        val row = findViewById<View>(rowId)
-        if (value.isBlank()) {
-            row.visibility = View.GONE
-            return
-        }
-        findViewById<TextView>(textId).text = value
-        findViewById<ImageButton>(copyId).setOnClickListener {
-            ClipboardX.copy(this, label, value, sensitive)
-            toast(if (sensitive) R.string.copied_sensitive else R.string.copied)
-        }
+        val toolbar = findViewById<Toolbar>(R.id.detail_toolbar)
+        setSupportActionBar(toolbar)
+        supportActionBar?.setDisplayHomeAsUpEnabled(true)
+        toolbar.setNavigationOnClickListener { finish() }
     }
 
     override fun onStart() {
         super.onStart()
-        val secret = item?.data?.totpSecret.orEmpty()
-        if (secret.isNotBlank()) startTotpTicker(secret)
+        val app = App.from(this)
+        val found = app.session.findItem(itemId)
+        if (!app.session.isUnlocked || found == null) {
+            finish()
+            return
+        }
+        item = found
+        render(found)
+        if (found.data.totpSecret.isNotBlank()) startTotpTicker(found.data.totpSecret)
     }
 
     override fun onStop() {
@@ -167,7 +68,96 @@ class ItemDetailActivity : AppCompatActivity() {
         totpTick = null
     }
 
-    /** Recompute the code every second; RFC 6238 SHA-1/30s/6 digits (see :core Totp). */
+    private fun render(item: Session.DecryptedItem) {
+        val d = item.data
+        findViewById<TextView>(R.id.detail_title).text = d.title.ifBlank { getString(R.string.item_untitled) }
+        findViewById<TextView>(R.id.detail_vault).text = getString(R.string.detail_vault, item.vaultName, typeLabel(d.type))
+
+        val container = findViewById<LinearLayout>(R.id.detail_dynamic_fields)
+        container.removeAllViews()
+
+        fun addField(label: String, value: String, sensitive: Boolean = false, auditField: String? = null, openUrl: Boolean = false) {
+            if (value.isBlank()) return
+            val row = layoutInflater.inflate(R.layout.row_custom_field, container, false)
+            row.findViewById<TextView>(R.id.cf_label).text = label
+            val v = row.findViewById<TextView>(R.id.cf_value)
+            v.text = value
+            if (sensitive) {
+                v.transformationMethod = PasswordTransformationMethod.getInstance()
+                v.setOnClickListener {
+                    val reveal = v.transformationMethod != null
+                    v.transformationMethod = if (reveal) null else PasswordTransformationMethod.getInstance()
+                    if (reveal && auditField != null) {
+                        Bg.submit(work = { App.from(this).repo.reportAudit("item.secret_viewed", item.vaultId, item.itemId, auditField) }) {}
+                    }
+                }
+            } else if (openUrl) {
+                v.setTextColor(getColor(R.color.mp_primary))
+                v.setOnClickListener {
+                    val target = if (value.startsWith("http://") || value.startsWith("https://")) value else "https://$value"
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target))) }
+                }
+            }
+            row.findViewById<ImageButton>(R.id.cf_copy).setOnClickListener {
+                ClipboardX.copy(this, label, value, sensitive)
+                toast(if (sensitive) R.string.copied_sensitive else R.string.copied)
+                if (sensitive && auditField != null) {
+                    Bg.submit(work = { App.from(this).repo.reportAudit("item.secret_copied", item.vaultId, item.itemId, auditField) }) {}
+                }
+            }
+            container.addView(row)
+        }
+
+        if (d.isCard) {
+            addField(getString(R.string.card_brand), d.cardBrand)
+            addField(getString(R.string.card_holder), d.cardHolder)
+            addField(getString(R.string.card_number), d.cardNumber, sensitive = true, auditField = "card_number")
+            addField(getString(R.string.card_exp), d.cardExp)
+            addField(getString(R.string.card_cvv), d.cardCvv, sensitive = true, auditField = "card_cvv")
+            addField(getString(R.string.card_pin), d.cardPin, sensitive = true, auditField = "card_pin")
+        } else if (d.isIdentity) {
+            addField(getString(R.string.id_fullname), d.idFullname)
+            addField(getString(R.string.id_email), d.idEmail)
+            addField(getString(R.string.id_phone), d.idPhone)
+            addField(getString(R.string.id_company), d.idCompany)
+            addField(getString(R.string.id_address), d.idAddress)
+        } else {
+            addField(getString(R.string.field_username), d.username)
+            if (d.password.isNotBlank()) {
+                val st = PasswordStrength.evaluate(d.password)
+                val label = "${getString(R.string.field_password)} · ${st.bits} bits"
+                addField(label, d.password, sensitive = true, auditField = "password")
+            }
+            addField(getString(R.string.field_url), d.url, openUrl = true)
+        }
+
+        d.passkey?.let { pk ->
+            val desc = listOf(pk.rpId, pk.userName).filter { it.isNotBlank() }.joinToString(" · ")
+            addField("Passkey", desc)
+        }
+        for (cf in d.customFields) {
+            addField(cf.label.ifBlank { getString(R.string.field_custom) }, cf.value, sensitive = cf.hidden, auditField = "custom")
+        }
+        if (d.notes.isNotBlank()) addField(getString(R.string.field_notes), d.notes)
+        if (d.tags.isNotEmpty()) addField(getString(R.string.field_tags), d.tags.joinToString("  ") { "#$it" })
+        if (d.attachments.isNotEmpty()) {
+            addField(getString(R.string.field_attachments), d.attachments.joinToString("\n") { "${it.name} (${it.size} B)" })
+        }
+
+        val totpRow = findViewById<View>(R.id.detail_totp_row)
+        if (d.totpSecret.isBlank()) {
+            totpRow.visibility = View.GONE
+        } else {
+            totpRow.visibility = View.VISIBLE
+            findViewById<TextView>(R.id.detail_totp_code).setOnClickListener {
+                runCatching { Totp.generate(d.totpSecret) }.onSuccess {
+                    ClipboardX.copy(this, getString(R.string.field_totp), it.code, sensitive = true)
+                    toast(R.string.copied_sensitive)
+                }
+            }
+        }
+    }
+
     private fun startTotpTicker(secret: String) {
         val codeView = findViewById<TextView>(R.id.detail_totp_code)
         val remainView = findViewById<TextView>(R.id.detail_totp_remaining)
@@ -177,7 +167,7 @@ class ItemDetailActivity : AppCompatActivity() {
             override fun run() {
                 runCatching { Totp.generate(secret) }.fold(
                     onSuccess = { c ->
-                        codeView.text = "${c.code.take(3)} ${c.code.drop(3)}"
+                        codeView.text = if (c.code.length == 6) "${c.code.take(3)} ${c.code.drop(3)}" else c.code
                         remainView.text = getString(R.string.totp_remaining, c.remainingSeconds)
                         bar.progress = c.remainingSeconds
                     },
@@ -193,6 +183,36 @@ class ItemDetailActivity : AppCompatActivity() {
         tick.run()
     }
 
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menu.add(0, 1, 0, R.string.edit).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+        menu.add(0, 2, 1, R.string.delete).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        return true
+    }
+
+    override fun onOptionsItemSelected(menuItem: MenuItem): Boolean {
+        val cur = item ?: return false
+        return when (menuItem.itemId) {
+            1 -> {
+                startActivity(Intent(this, ItemEditActivity::class.java).putExtra(ItemEditActivity.EXTRA_ITEM_ID, cur.itemId))
+                true
+            }
+            2 -> {
+                AlertDialog.Builder(this)
+                    .setTitle(getString(R.string.delete_confirm_title, cur.data.title))
+                    .setPositiveButton(R.string.delete) { _, _ ->
+                        Bg.submit(work = { App.from(this).repo.deleteItem(cur) }) { res ->
+                            res.onSuccess { finish() }
+                                .onFailure { Toast.makeText(this, it.message ?: getString(R.string.error_generic), Toast.LENGTH_SHORT).show() }
+                        }
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+                true
+            }
+            else -> super.onOptionsItemSelected(menuItem)
+        }
+    }
+
     private fun typeLabel(type: String): String = when (type) {
         "card" -> getString(R.string.type_card)
         "note" -> getString(R.string.type_note)
@@ -200,13 +220,5 @@ class ItemDetailActivity : AppCompatActivity() {
         else -> getString(R.string.type_login)
     }
 
-    private fun formatSize(bytes: Long): String = when {
-        bytes >= 1_048_576 -> "%.1f MB".format(bytes / 1_048_576.0)
-        bytes >= 1024 -> "%.0f KB".format(bytes / 1024.0)
-        else -> "$bytes B"
-    }
-
-    private fun toast(resId: Int) {
-        Toast.makeText(this, resId, Toast.LENGTH_SHORT).show()
-    }
+    private fun toast(resId: Int) = Toast.makeText(this, resId, Toast.LENGTH_SHORT).show()
 }
