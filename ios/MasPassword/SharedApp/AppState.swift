@@ -109,6 +109,12 @@ final class AppState: ObservableObject {
         let derivedKey = try await Task.detached(priority: .userInitiated) {
             try VaultCrypto.deriveKey(masterPassword: masterPassword, email: sessionInfo.email)
         }.value
+        // Verify the master password BEFORE downloading every vault.
+        do {
+            _ = try RsaKeys.decryptPrivateKey(derivedKey: derivedKey, encryptedPrivateKey: sessionInfo.encryptedPrivateKey)
+        } catch CryptoError.decryptionFailed {
+            throw VaultUnlocker.UnlockError.wrongMasterPassword
+        }
         try await finishLink(serverUrl: cleanUrl, token: payload.token, deviceId: nil, derivedKey: derivedKey, sessionInfo: sessionInfo)
     }
 
@@ -134,15 +140,17 @@ final class AppState: ObservableObject {
             displayName: sessionInfo.displayName,
             linkedAt: Date()
         )
-        try KeychainStore.saveAccount(linkedAccount)
+        // Save cache first so a filesystem failure never leaves a half-linked keychain item.
         try SharedCache.save(cache)
+        try KeychainStore.saveAccount(linkedAccount)
 
         account = linkedAccount
         session = unlocked
         phase = .unlocked
         revision += 1
         resetAutoLockTimer()
-        await CredentialIdentityUpdater.replaceAll(with: unlocked.credentialIdentityRows())
+        let rows = unlocked.credentialIdentityRows()
+        Task { await CredentialIdentityUpdater.replaceAll(with: rows) }
     }
 
     static func normalizeServerUrl(_ raw: String) -> String {
@@ -159,22 +167,33 @@ final class AppState: ObservableObject {
 
     func unlock(masterPassword: String) async throws {
         let cache: VaultCache
+        let unlocked: UnlockedSession
         if let local = SharedCache.load() {
             cache = local
+            unlocked = try await Task.detached(priority: .userInitiated) {
+                try VaultUnlocker.unlock(cache: cache, masterPassword: masterPassword)
+            }.value
         } else if let account, let client = ApiClient(account: account) {
             let info = try await client.fetchSession()
             guard info.encryptionSetup, !info.encryptedPrivateKey.isEmpty else {
                 throw VaultUnlocker.UnlockError.encryptionNotSetUp
             }
+            let derived = try await Task.detached(priority: .userInitiated) {
+                try VaultCrypto.deriveKey(masterPassword: masterPassword, email: info.email)
+            }.value
+            do {
+                _ = try RsaKeys.decryptPrivateKey(derivedKey: derived, encryptedPrivateKey: info.encryptedPrivateKey)
+            } catch CryptoError.decryptionFailed {
+                throw VaultUnlocker.UnlockError.wrongMasterPassword
+            }
             cache = try await Self.buildCache(client: client, email: info.email, encryptedPrivateKey: info.encryptedPrivateKey)
             try SharedCache.save(cache)
+            unlocked = try await Task.detached(priority: .userInitiated) {
+                try VaultUnlocker.unlock(cache: cache, derivedKey: derived)
+            }.value
         } else {
             throw VaultUnlocker.UnlockError.noCache
         }
-
-        let unlocked = try await Task.detached(priority: .userInitiated) {
-            try VaultUnlocker.unlock(cache: cache, masterPassword: masterPassword)
-        }.value
         activateSession(unlocked)
         Task { await self.sync() }
     }

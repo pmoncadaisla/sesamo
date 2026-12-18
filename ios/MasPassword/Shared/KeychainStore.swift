@@ -25,12 +25,22 @@ struct LinkedAccount: Codable, Equatable, Sendable {
 /// the standard login Keychain and biometric key storage reports `.entitlementMissing`.
 enum KeychainStore {
 
-    enum KeychainError: Error, Equatable {
+    enum KeychainError: Error, Equatable, LocalizedError {
         case unexpectedStatus(OSStatus)
         case encoding
         case entitlementMissing
         case userCanceled
         case biometryUnavailable
+
+        var errorDescription: String? {
+            switch self {
+            case .unexpectedStatus(let s): return "Keychain error (\(s))"
+            case .encoding: return "Keychain encoding error"
+            case .entitlementMissing: return L10n.s("Falta el permiso de llavero en esta compilación sin firmar.", "Missing keychain entitlement in unsigned build.")
+            case .userCanceled: return L10n.s("Operación cancelada.", "Operation cancelled.")
+            case .biometryUnavailable: return L10n.s("Biometría no disponible.", "Biometrics unavailable.")
+            }
+        }
     }
 
     // MARK: - Linked account
