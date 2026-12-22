@@ -3,6 +3,7 @@
 #  - iOS native SwiftUI app + AutoFill extension (simulator build check; signing for .ipa requires Apple Developer certs)
 #  - Android native Kotlin app + AutofillService (:core:test + debug APK)
 #  - Chrome / Edge MV3 extension (.zip)
+#  - sesamo CLI (REST gateway and MCP server included) for Linux, macOS and Windows
 #  - Multi-arch Docker image (linux/amd64 + linux/arm64) on GHCR
 name: Release
 
@@ -142,6 +143,36 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  cli:
+    name: sesamo CLI (Linux, macOS, Windows)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Cross-compile
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_REF}" != refs/tags/* ]]; then VERSION="sha-${GITHUB_SHA::7}"; fi
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+            export GOOS="${target%/*}" GOARCH="${target#*/}"
+            dir="$(mktemp -d)"; bin=sesamo
+            [[ $GOOS == windows ]] && bin=sesamo.exe
+            go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o "$dir/$bin" ./cmd/sesamo
+            tar -C "$dir" -czf "dist/sesamo-cli-${VERSION}-${GOOS}-${GOARCH}.tar.gz" "$bin"
+          done
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-cli
+          path: dist/*
+          if-no-files-found: error
+
   docker:
     name: Docker image (amd64 + arm64)
     needs: test
@@ -185,7 +216,7 @@ jobs:
   release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [desktop-macos, ios-check, android, extension, docker]
+    needs: [desktop-macos, ios-check, android, extension, cli, docker]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -216,6 +247,7 @@ jobs:
                 *.app.zip)       label="App nativa macOS (.app zip)" ;;
                 *.apk)           label="App nativa Android (APK debug sin firma de Play Store)" ;;
                 *extension*.zip) label="Extensión de Chrome / Edge (MV3)" ;;
+                *cli*)           label="CLI sesamo con API REST y MCP (${n#sesamo-cli-*-})" ;;
                 SHA256SUMS.txt)  label="Checksums SHA-256" ;;
                 *)               label="$n" ;;
               esac
@@ -234,6 +266,7 @@ jobs:
             echo "- **Android**: instala el \`.apk\` y activa Sésamo en Ajustes › Contraseñas y cuentas › Servicio de autocompletado."
             echo "- **iOS / iPadOS**: requiere firma con cuenta Apple Developer; compila desde \`ios/\` con XcodeGen + Xcode (ver \`ios/README.md\`)."
             echo "- **Extensión Chrome / Edge**: descomprime el zip y cárgalo desde \`chrome://extensions\` (modo desarrollador › Cargar descomprimida)."
+            echo "- **CLI**: descomprime el \`.tar.gz\` y copia \`sesamo\` a un directorio del PATH. Guía en \`docs/integrations.md\`."
             echo ""
             echo "Verifica las descargas: \`shasum -a 256 -c SHA256SUMS.txt --ignore-missing\`"
           } > release-notes.md

@@ -13,9 +13,24 @@ import (
 
 var ErrVaultKeyNotFound = errors.New("vault key not found")
 
+// inTeamOfVault: user $user belongs to a team that has vault v.
+const inTeamOfVault = `EXISTS (
+	SELECT 1 FROM team_members tm
+	 WHERE tm.user_id = %[1]s
+	   AND (tm.team_id = v.team_id
+	        OR tm.team_id IN (SELECT vt.team_id FROM vault_teams vt WHERE vt.vault_id = v.id)))`
+
+// vaultKeyUsable: a vault key held by user $user still counts for vault v. In a
+// team vault it stops counting when its holder leaves the team.
+const vaultKeyUsable = `(
+	v.owner_id = %[1]s
+	OR (v.team_id IS NULL AND NOT EXISTS (SELECT 1 FROM vault_teams vt WHERE vt.vault_id = v.id))
+	OR ` + inTeamOfVault + `)`
+
 type VaultKeyRepository interface {
 	Create(ctx context.Context, vk *models.VaultKey) error
 	CreateBatch(ctx context.Context, vaultKeys []models.VaultKey) error
+	// GetByVaultAndUser returns the user's key while it still gives access.
 	GetByVaultAndUser(ctx context.Context, vaultID, userID uuid.UUID) (*models.VaultKey, error)
 	DeleteByVaultAndUser(ctx context.Context, vaultID, userID uuid.UUID) error
 	ListByVault(ctx context.Context, vaultID uuid.UUID) ([]models.VaultKey, error)
@@ -52,7 +67,9 @@ func (r *vaultKeyRepo) CreateBatch(ctx context.Context, vaultKeys []models.Vault
 
 func (r *vaultKeyRepo) GetByVaultAndUser(ctx context.Context, vaultID, userID uuid.UUID) (*models.VaultKey, error) {
 	var vk models.VaultKey
-	err := r.db.GetContext(ctx, &vk, "SELECT * FROM vault_keys WHERE vault_id = $1 AND user_id = $2", vaultID, userID)
+	err := r.db.GetContext(ctx, &vk, `
+		SELECT vk.* FROM vault_keys vk JOIN vaults v ON v.id = vk.vault_id
+		 WHERE vk.vault_id = $1 AND vk.user_id = $2 AND `+fmt.Sprintf(vaultKeyUsable, "$2"), vaultID, userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrVaultKeyNotFound
 	}

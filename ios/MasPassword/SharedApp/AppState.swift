@@ -447,13 +447,13 @@ final class AppState: ObservableObject {
     func createItem(vaultId: String, data: ItemData) async throws -> DecryptedItem {
         guard let s = sessions.values.first(where: { $0.vaults.contains(where: { $0.id == vaultId }) }),
               let acct = account(for: s.accountId),
-              let client = ApiClient(account: acct),
-              let key = s.key(forVault: vaultId) else {
+              let client = ApiClient(account: acct) else {
             throw ApiClientError.invalidResponse
         }
         let json = try data.toJson()
-        let encrypted = try VaultCrypto.encrypt(key: key, plaintext: json)
-        let created = try await client.createItem(vaultId: vaultId, dataEncrypted: encrypted)
+        let (encrypted, created) = try await writeItem(json, vaultId: vaultId, session: s, account: acct) {
+            try await client.createItem(vaultId: vaultId, dataEncrypted: $0, ownKey: $1)
+        }
         try mutateCache(for: acct) { cache in
             cache.items.append(.init(id: created.id, vaultId: vaultId, dataEncrypted: encrypted, version: created.version))
         }
@@ -466,16 +466,18 @@ final class AppState: ObservableObject {
     func updateItem(_ existing: DecryptedItem, data: ItemData) async throws -> DecryptedItem {
         guard let s = sessions[existing.accountId],
               let acct = account(for: existing.accountId),
-              let client = ApiClient(account: acct),
-              let key = s.key(forVault: existing.vaultId) else {
+              let client = ApiClient(account: acct) else {
             throw ApiClientError.invalidResponse
         }
         let json = try data.toJson(previousPassword: existing.data.password)
-        let encrypted = try VaultCrypto.encrypt(key: key, plaintext: json)
-        let updated = try await client.updateItem(
-            vaultId: existing.vaultId, itemId: existing.id,
-            dataEncrypted: encrypted, version: existing.version
-        )
+        let (encrypted, updated) = try await writeItem(json, vaultId: existing.vaultId, session: s, account: acct) {
+            // Giving a vault its own key bumps every version: after a sync, use
+            // the new one unless somebody also edited the item.
+            let current = s.item(withId: existing.id) ?? existing
+            let version = current.data == existing.data ? current.version : existing.version
+            return try await client.updateItem(vaultId: existing.vaultId, itemId: existing.id,
+                                               dataEncrypted: $0, version: version, ownKey: $1)
+        }
         try mutateCache(for: acct) { cache in
             if let idx = cache.items.firstIndex(where: { $0.id == existing.id }) {
                 cache.items[idx] = .init(id: existing.id, vaultId: existing.vaultId, dataEncrypted: encrypted, version: updated.version)
@@ -483,6 +485,66 @@ final class AppState: ObservableObject {
         }
         touchActivity()
         return s.item(withId: existing.id) ?? existing
+    }
+
+    /// Encrypts and sends an item. If the vault got its own key since we last
+    /// synced, the server refuses the old one: sync and try once more.
+    private func writeItem(
+        _ json: String, vaultId: String, session s: UnlockedSession, account acct: LinkedAccount,
+        send: (String, Bool) async throws -> ApiModels.EncryptedItem
+    ) async throws -> (String, ApiModels.EncryptedItem) {
+        func attempt() async throws -> (String, ApiModels.EncryptedItem) {
+            guard let vault = s.vaults.first(where: { $0.id == vaultId }), let key = s.key(forVault: vaultId) else {
+                throw ApiClientError.invalidResponse
+            }
+            let encrypted = try VaultCrypto.encrypt(key: key, plaintext: json)
+            return (encrypted, try await send(encrypted, vault.usesOwnKey))
+        }
+        do {
+            return try await attempt()
+        } catch let error as ApiClientError where error.apiCode == "STALE_VAULT_KEY" {
+            await syncAccount(acct)
+            return try await attempt()
+        }
+    }
+
+    // MARK: - Integration keys (CLI, REST gateway, MCP)
+
+    /// nil when the account's server predates integration keys.
+    func integrationKeys(for acct: LinkedAccount) async throws -> [IntegrationKeyInfo]? {
+        guard let client = ApiClient(account: acct) else { throw ApiClientError.invalidResponse }
+        do {
+            return try await client.fetchIntegrationKeys()
+        } catch ApiClientError.iapBlocked {
+            return nil // an old server answers unknown routes with the web app
+        }
+    }
+
+    /// Returns the key's secret, which cannot be read again.
+    func createIntegrationKey(name: String, canWrite: Bool, expiresAt: Date?,
+                              vaultIds: Set<String>, for acct: LinkedAccount) async throws -> String {
+        guard let client = ApiClient(account: acct) else { throw ApiClientError.invalidResponse }
+        await syncAccount(acct) // which vaults have their own key must be current
+        guard let s = sessions[acct.id], let privateKey = s.privateKey else { throw ApiClientError.invalidResponse }
+        let issuer = IntegrationKeyIssuer(userId: try await client.fetchSession().userId, masterKey: s.derivedKey,
+                                          privateKey: privateKey, api: client.send)
+        let vaults = s.vaults.filter { vaultIds.contains($0.id) }.map { (id: $0.id, usesOwnKey: $0.usesOwnKey) }
+        touchActivity()
+        let result: Result<String, Error>
+        do {
+            result = .success(try await issuer.create(name: name, canWrite: canWrite, expiresAt: expiresAt, vaults: vaults))
+        } catch {
+            result = .failure(error)
+        }
+        // Personal vaults may have a new key now, even if a later step failed.
+        await syncAccount(acct)
+        return try result.get()
+    }
+
+    func revokeIntegrationKey(id: String, for acct: LinkedAccount) async throws {
+        guard let client = ApiClient(account: acct) else { throw ApiClientError.invalidResponse }
+        try await client.revokeIntegrationKey(id: id)
+        touchActivity()
     }
 
     func toggleFavorite(_ item: DecryptedItem) async {
@@ -517,7 +579,7 @@ final class AppState: ObservableObject {
         }
         touchActivity()
         showToast(L10n.s("Bóveda creada", "Vault created"))
-        return s.vaults.first(where: { $0.id == created.id }) ?? UnlockedVault(id: created.id, accountId: acct.id, accountEmail: acct.email, name: name, isShared: false)
+        return s.vaults.first(where: { $0.id == created.id }) ?? UnlockedVault(id: created.id, accountId: acct.id, accountEmail: acct.email, name: name, isShared: false, usesOwnKey: false)
     }
 
     func deleteVault(_ vault: UnlockedVault) async throws {
@@ -600,11 +662,11 @@ final class AppState: ObservableObject {
         var cachedItems: [VaultCache.CachedItem] = []
         for vault in vaults {
             var wrappedKey: String?
-            if vault.isShared {
+            if vault.usesOwnKey {
                 wrappedKey = try? await client.fetchVaultKey(vaultId: vault.id)
                 if wrappedKey == nil { continue }
             }
-            cachedVaults.append(.init(id: vault.id, nameEncrypted: vault.nameEncrypted, teamId: vault.teamId, encryptedVaultKey: wrappedKey))
+            cachedVaults.append(.init(id: vault.id, nameEncrypted: vault.nameEncrypted, teamId: vault.teamId, encryptedVaultKey: wrappedKey, hasOwnKey: vault.hasOwnKey))
             let items = try await client.fetchItems(vaultId: vault.id)
             cachedItems.append(contentsOf: items.map {
                 .init(id: $0.id, vaultId: $0.vaultId, dataEncrypted: $0.dataEncrypted, version: $0.version)

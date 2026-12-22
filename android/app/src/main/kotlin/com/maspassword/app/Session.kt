@@ -17,6 +17,7 @@ class Session {
         val accountEmail: String,
         val name: String,
         val isShared: Boolean,
+        val usesOwnKey: Boolean,
     )
 
     data class DecryptedItem(
@@ -48,10 +49,8 @@ class Session {
         fun cachedVaultKey(vaultId: String): SecretKey? = vaultKeys[vaultId]
         fun cacheVaultKey(vaultId: String, key: SecretKey) { vaultKeys[vaultId] = key }
         fun keyForVault(vaultId: String): SecretKey? {
-            vaultKeys[vaultId]?.let { return it }
-            val v = snapshot?.vaults?.firstOrNull { it.id == vaultId }
-            if (v != null && !v.isShared) return derivedKey
-            return null
+            val v = snapshot?.vaults?.firstOrNull { it.id == vaultId } ?: return null
+            return if (v.usesOwnKey) vaultKeys[vaultId] else derivedKey
         }
     }
 

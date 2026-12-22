@@ -83,7 +83,9 @@ func setupTestServer(t *testing.T) (*httptest.Server, func()) {
 	resetService := service.NewAccountResetService(repository.NewAccountResetRepository(db), adminRepo, userRepo, teamRepo, nil, "")
 	resetHandler := handler.NewAccountResetHandler(resetService, userRepo)
 	adminHandler := handler.NewAdminHandler(adminRepo, userRepo, nil, nil)
-	r := router.Setup(authHandler, vaultHandler, itemHandler, teamHandler, userHandler, shareLinkHandler, settingsHandler, deviceHandler, ssoHandler, passkeyHandler, resetHandler, adminHandler, deviceRepo, jwtSecret, "*", false, nil, userRepo, nil, true, true, "test")
+	integrationKeyRepo := repository.NewIntegrationKeyRepository(db)
+	integrationHandler := handler.NewIntegrationHandler(integrationKeyRepo, repository.NewVaultRekeyRepository(db), itemService)
+	r := router.Setup(authHandler, vaultHandler, itemHandler, teamHandler, userHandler, shareLinkHandler, settingsHandler, deviceHandler, ssoHandler, passkeyHandler, resetHandler, adminHandler, integrationHandler, deviceRepo, integrationKeyRepo, jwtSecret, "*", false, nil, userRepo, nil, true, true, "test")
 	ts := httptest.NewServer(r)
 
 	cleanup := func() {

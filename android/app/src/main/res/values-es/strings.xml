@@ -148,4 +148,33 @@
     <string name="acct_lock_all">Bloquear todas las cuentas</string>
     <string name="acct_open">Desbloqueada</string>
     <string name="acct_locked">Bloqueada</string>
+
+    <string name="int_title">Claves de API</string>
+    <string name="int_hint">Conecta scripts, servicios y asistentes de IA a las bóvedas que elijas, por línea de comandos, API REST o MCP.</string>
+    <string name="int_name">Nombre de la integración</string>
+    <string name="int_vaults">Bóvedas a las que tendrá acceso</string>
+    <string name="int_rekey">Una bóveda personal elegida recibirá su propia clave de cifrado. Las apps de Sésamo sin actualizar podrán leerla, pero no modificarla.</string>
+    <string name="int_write">Permitir cambios (lectura y escritura)</string>
+    <string name="int_expiry">Caducidad</string>
+    <string name="int_days30">30 días</string>
+    <string name="int_days90">90 días</string>
+    <string name="int_days365">1 año</string>
+    <string name="int_no_expiry">No caduca</string>
+    <string name="int_create">Crear clave</string>
+    <string name="int_once">Guárdala ahora: no se volverá a mostrar. Quien la tenga puede abrir las bóvedas elegidas.</string>
+    <string name="int_copy">Copiar clave</string>
+    <string name="int_list">Claves creadas</string>
+    <string name="int_none">Todavía no has creado ninguna.</string>
+    <string name="int_unsupported">El servidor de esta cuenta todavía no admite claves de API.</string>
+    <string name="int_access_read">Solo lectura</string>
+    <string name="int_access_write">Lectura y escritura</string>
+    <string name="int_never">Sin usar</string>
+    <string name="int_last_used">Último uso: %1$s</string>
+    <string name="int_expires_on">Caduca el %1$s</string>
+    <string name="int_revoke">Revocar</string>
+    <string name="int_revoked">Revocada</string>
+    <string name="int_expired">Caducada</string>
+    <string name="int_revoke_confirm">¿Revocar «%1$s»? Lo que la use dejará de funcionar al momento.</string>
+    <string name="int_no_access">bóveda sin acceso</string>
+    <string name="int_shared">%1$s · compartida</string>
 </resources>

@@ -36,6 +36,11 @@ type VaultRepository interface {
 	Delete(ctx context.Context, id uuid.UUID) error
 }
 
+// personalOwnKey tells whether vault v is a personal vault with its own key:
+// team vaults always have vault_keys rows, personal ones only once rekeyed.
+const personalOwnKey = `(v.team_id IS NULL AND EXISTS (
+	SELECT 1 FROM vault_keys ok WHERE ok.vault_id = v.id AND ok.user_id = v.owner_id))`
+
 type vaultRepo struct {
 	db *sqlx.DB
 }
@@ -70,7 +75,7 @@ func (r *vaultRepo) GetByID(ctx context.Context, id uuid.UUID) (*models.Vault, e
 
 func (r *vaultRepo) ListByOwner(ctx context.Context, ownerID uuid.UUID) ([]models.Vault, error) {
 	var vaults []models.Vault
-	err := r.db.SelectContext(ctx, &vaults, "SELECT * FROM vaults WHERE owner_id = $1 ORDER BY created_at DESC", ownerID)
+	err := r.db.SelectContext(ctx, &vaults, "SELECT v.*, "+personalOwnKey+" AS has_own_key FROM vaults v WHERE v.owner_id = $1 ORDER BY v.created_at DESC", ownerID)
 	if err != nil {
 		return nil, fmt.Errorf("listing vaults: %w", err)
 	}
@@ -79,9 +84,9 @@ func (r *vaultRepo) ListByOwner(ctx context.Context, ownerID uuid.UUID) ([]model
 
 func (r *vaultRepo) ListAccessible(ctx context.Context, userID uuid.UUID) ([]models.Vault, error) {
 	var vaults []models.Vault
-	query := `SELECT DISTINCT v.* FROM vaults v
+	query := `SELECT DISTINCT v.*, ` + personalOwnKey + ` AS has_own_key FROM vaults v
 	          LEFT JOIN vault_keys vk ON vk.vault_id = v.id AND vk.user_id = $1
-	          WHERE v.owner_id = $1 OR vk.user_id = $1
+	          WHERE v.owner_id = $1 OR (vk.user_id = $1 AND ` + fmt.Sprintf(vaultKeyUsable, "$1") + `)
 	          ORDER BY v.created_at DESC`
 	err := r.db.SelectContext(ctx, &vaults, query, userID)
 	if err != nil {

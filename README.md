@@ -21,6 +21,7 @@ Levanta PostgreSQL y el servidor (imagen multi-arch amd64/arm64) con las migraci
 - **Autenticacion SRP-6a:** protocolo Secure Remote Password que evita transmitir la contrasena por la red.
 - **Equipos y boveda compartida:** comparte bovedas con otros usuarios mediante claves RSA cifradas por usuario.
 - **PWA:** aplicacion web instalable con soporte offline via Service Worker.
+- **Integraciones:** CLI, API REST y servidor MCP con claves que solo abren las bovedas elegidas. Ver [Integraciones](#integraciones-cli-rest-y-mcp).
 - **Extension de navegador:** autocompletado de credenciales (Manifest V3, compatible con Chrome/Edge).
 - **Versionado de items:** control de versiones para evitar conflictos en actualizaciones concurrentes.
 - **Exportacion interoperable:** descarga la boveda como `.kdbx` (KeePass 4, cifrado con su propia contrasena), CSV o JSON. El descifrado y el cifrado del fichero ocurren en el navegador; el servidor solo ve texto cifrado.
@@ -59,6 +60,16 @@ Ver [`extension/README.md`](extension/README.md). Autocompletado integrado en Sh
 3. **Cargar extension sin empaquetar** y selecciona la carpeta descomprimida.
 
 El mismo zip vale para subirlo al Chrome Web Store si se quiere distribuir firmada.
+
+### Integraciones (CLI, REST y MCP)
+
+La herramienta `sesamo` da acceso a scripts, servicios y asistentes de IA:
+
+1. En cualquier app de Sésamo abre **Claves de API**, elige las bóvedas, el permiso y la caducidad, y copia la clave `ssk_...`. Solo se muestra una vez.
+2. Descarga `sesamo-cli-<version>-<sistema>.tar.gz` desde Releases y ejecuta `sesamo login`.
+3. Usa la CLI (`sesamo read sesamo://Produccion/GitHub/password`), la API REST (`sesamo serve`) o MCP (`claude mcp add sesamo -- sesamo mcp`).
+
+`sesamo` descifra en la máquina donde se ejecuta y el servidor sigue viendo solo texto cifrado. Referencia completa y modelo de seguridad en [`docs/integrations.md`](docs/integrations.md).
 
 ### Servidor (Docker)
 
@@ -210,6 +221,19 @@ maspassword/
 | GET | `/auth/reset/:token` | Publico: describe un enlace de reset (a quien resetea y quien lo pidio) |
 | POST | `/auth/reset/:token/confirm` | Publico: la persona ejecuta el reset que un admin le envio por correo |
 
+### Claves de integracion
+
+| Metodo | Ruta | Descripcion |
+|--------|------|-------------|
+| GET, POST | `/api/integration-keys` | Listar y crear claves (sesion de usuario) |
+| DELETE | `/api/integration-keys/:id` | Revocar una clave (sesion de usuario) |
+| GET, POST | `/api/vaults/:id/rekey` | Dar clave propia a una boveda personal (sesion de usuario) |
+| GET | `/api/v1/me` | Clave en uso y sus bovedas (clave de integracion) |
+| GET, POST | `/api/v1/vaults/:id/items` | Leer y crear items cifrados (clave de integracion) |
+| PUT, DELETE | `/api/v1/vaults/:id/items/:itemId` | Modificar y borrar items (clave de integracion) |
+
+`/api/v1` devuelve texto cifrado. La API con secretos en claro es la de `sesamo serve`.
+
 ### Admin panel
 
 Quien figure en `ADMIN_EMAILS` ve el boton "Admin panel" al pie del menu. Es un modo de la propia app: el menu lateral cambia a las paginas del panel con un boton para volver, y el contenido ocupa las dos columnas de la derecha. Paginas:
@@ -304,9 +328,9 @@ go build -o maspassword ./cmd/server
 
 El servidor arranca en `http://localhost:8080` y sirve la PWA en la raiz.
 
-### Cliente CLI
+### Cliente de pruebas
 
-Disponible para pruebas rapidas:
+Cliente minimo para probar el servidor en desarrollo. Para uso real esta la [CLI `sesamo`](#integraciones-cli-rest-y-mcp).
 
 ```bash
 go build -o client ./cmd/client

@@ -58,8 +58,12 @@ func (s *itemService) Create(ctx context.Context, userID, vaultID uuid.UUID, req
 		VaultID:       vaultID,
 		DataEncrypted: req.DataEncrypted,
 		UpdatedBy:     &userID,
+		OwnKey:        req.OwnKey,
 	}
 	if err := s.itemRepo.Create(ctx, item); err != nil {
+		if errors.Is(err, repository.ErrStaleVaultKey) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("creating item: %w", err)
 	}
 	return item, nil
@@ -93,6 +97,7 @@ func (s *itemService) Update(ctx context.Context, userID, vaultID, itemID uuid.U
 	item.DataEncrypted = req.DataEncrypted
 	item.Version = req.Version
 	item.UpdatedBy = &userID
+	item.OwnKey = req.OwnKey
 
 	if err := s.itemRepo.Update(ctx, item); err != nil {
 		return nil, err

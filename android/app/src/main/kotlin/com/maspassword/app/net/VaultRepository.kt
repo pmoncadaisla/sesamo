@@ -8,10 +8,12 @@ import com.maspassword.app.Session
 import com.maspassword.core.ApiModels
 import com.maspassword.core.CryptoException
 import com.maspassword.core.Domains
+import com.maspassword.core.IntegrationKeyIssuer
 import com.maspassword.core.ItemData
 import com.maspassword.core.RsaKeys
 import com.maspassword.core.VaultCrypto
 import org.json.JSONObject
+import java.time.Instant
 import javax.crypto.SecretKey
 
 class WrongPasswordException : Exception("wrong master password")
@@ -119,7 +121,7 @@ class VaultRepository(
         val items = ArrayList<Session.DecryptedItem>()
 
         for (v in cached.vaults) {
-            val key = if (v.teamId == null) {
+            val key = if (!v.usesOwnKey) {
                 s.derivedKey
             } else {
                 s.cachedVaultKey(v.id) ?: run {
@@ -131,13 +133,13 @@ class VaultRepository(
             }
             val name = runCatching { VaultCrypto.decrypt(key, v.nameEncrypted) }.getOrDefault("(vault)")
             names[v.id] = name
-            vaults.add(Session.UnlockedVault(v.id, account.id, account.email, name, v.teamId != null))
+            vaults.add(Session.UnlockedVault(v.id, account.id, account.email, name, v.teamId != null, v.usesOwnKey))
         }
         vaults.sortWith(compareBy<Session.UnlockedVault> { it.isShared }.thenBy { it.name.lowercase() })
 
         for (it in cached.items) {
             val owner = vaults.firstOrNull { v -> v.id == it.vaultId } ?: continue
-            val key = if (owner.isShared) s.cachedVaultKey(it.vaultId) else s.derivedKey
+            val key = if (owner.usesOwnKey) s.cachedVaultKey(it.vaultId) else s.derivedKey
             if (key == null) continue
             runCatching {
                 val data = ItemData.fromJson(VaultCrypto.decrypt(key, it.dataEncrypted))
@@ -156,10 +158,10 @@ class VaultRepository(
         val cachedVaults = ArrayList<EncryptedVaultCache.CachedVault>()
         val cachedItems = ArrayList<EncryptedVaultCache.CachedItem>()
         for (v in rawVaults) {
-            val wrapped = if (v.teamId != null) {
+            val wrapped = if (v.usesOwnKey) {
                 runCatching { ApiModels.parseVaultKey(api.get("/api/vaults/${v.id}/key")) }.getOrNull() ?: continue
             } else null
-            cachedVaults.add(EncryptedVaultCache.CachedVault(v.id, v.nameEncrypted, v.teamId, wrapped))
+            cachedVaults.add(EncryptedVaultCache.CachedVault(v.id, v.nameEncrypted, v.teamId, wrapped, v.hasOwnKey))
             for (it in ApiModels.parseItems(api.get("/api/vaults/${v.id}/items"))) {
                 cachedItems.add(EncryptedVaultCache.CachedItem(it.id, v.id, it.dataEncrypted, it.version))
             }
@@ -201,12 +203,9 @@ class VaultRepository(
     fun createItem(vaultId: String, data: ItemData): Session.DecryptedItem {
         val vault = session.findVault(vaultId) ?: throw IllegalStateException("vault not found")
         val acct = store.findAccount(vault.accountId) ?: throw IllegalStateException("account not found")
-        val s = session.get(acct.id) ?: throw IllegalStateException("locked")
-        val key = s.keyForVault(vaultId) ?: throw IllegalStateException("missing vault key")
-        val enc = VaultCrypto.encrypt(key, data.toJson())
-        val created = ApiModels.parseItem(
-            clientFor(acct).post("/api/vaults/$vaultId/items", JSONObject().put("data_encrypted", enc).toString()),
-        )
+        val (enc, created) = writeItem(acct, vaultId, data.toJson()) { body ->
+            clientFor(acct).post("/api/vaults/$vaultId/items", body.toString())
+        }
         mutateCache(acct) { c ->
             c.copy(items = c.items + EncryptedVaultCache.CachedItem(created.id, vaultId, enc, created.version))
         }
@@ -216,19 +215,77 @@ class VaultRepository(
 
     fun updateItem(existing: Session.DecryptedItem, data: ItemData): Session.DecryptedItem {
         val acct = store.findAccount(existing.accountId) ?: throw IllegalStateException("account not found")
-        val s = session.get(acct.id) ?: throw IllegalStateException("locked")
-        val key = s.keyForVault(existing.vaultId) ?: throw IllegalStateException("missing vault key")
-        val enc = VaultCrypto.encrypt(key, data.toJson(previousPassword = existing.data.password))
-        val body = JSONObject().put("data_encrypted", enc).put("version", existing.version).toString()
-        val updated = ApiModels.parseItem(
-            clientFor(acct).put("/api/vaults/${existing.vaultId}/items/${existing.itemId}", body),
-        )
+        val json = data.toJson(previousPassword = existing.data.password)
+        val (enc, updated) = writeItem(acct, existing.vaultId, json) { body ->
+            // Giving a vault its own key bumps every version: after a sync, use
+            // the new one unless somebody also edited the item.
+            val current = session.findItem(existing.itemId, acct.id) ?: existing
+            val version = if (current.data == existing.data) current.version else existing.version
+            clientFor(acct).put("/api/vaults/${existing.vaultId}/items/${existing.itemId}", body.put("version", version).toString())
+        }
         mutateCache(acct) { c ->
             c.copy(items = c.items.map {
                 if (it.id == existing.itemId) it.copy(dataEncrypted = enc, version = updated.version) else it
             })
         }
         return session.findItem(existing.itemId, acct.id) ?: existing.copy(version = updated.version, data = data)
+    }
+
+    /**
+     * Encrypts and sends an item, stating which key encrypted it. If the vault
+     * got its own key since we last synced, the server refuses the old one:
+     * sync and try once more.
+     */
+    private fun writeItem(
+        acct: LinkedAccount, vaultId: String, json: String, send: (JSONObject) -> String,
+    ): Pair<String, ApiModels.EncryptedItem> {
+        fun attempt(): Pair<String, ApiModels.EncryptedItem> {
+            val s = session.get(acct.id) ?: throw IllegalStateException("locked")
+            val vault = s.snapshot?.vaults?.firstOrNull { it.id == vaultId } ?: throw IllegalStateException("vault not found")
+            val key = s.keyForVault(vaultId) ?: throw IllegalStateException("missing vault key")
+            val enc = VaultCrypto.encrypt(key, json)
+            val body = JSONObject().put("data_encrypted", enc).put("own_key", vault.usesOwnKey)
+            return enc to ApiModels.parseItem(send(body))
+        }
+        return try {
+            attempt()
+        } catch (e: ApiException) {
+            if (e.code != "STALE_VAULT_KEY") throw e
+            syncAccount(acct)
+            attempt()
+        }
+    }
+
+    // --- Integration keys (CLI, REST gateway, MCP) ---
+
+    /** null when the account's server predates integration keys. */
+    fun integrationKeys(account: LinkedAccount): List<ApiModels.IntegrationKeyInfo>? = try {
+        ApiModels.parseIntegrationKeys(clientFor(account).get("/api/integration-keys"))
+    } catch (e: ApiException) {
+        if (e.code != "IAP_BLOCKED") throw e
+        null // an old server answers unknown routes with the web app
+    }
+
+    /** Returns the key's secret, which cannot be read again. */
+    fun createIntegrationKey(
+        account: LinkedAccount, name: String, canWrite: Boolean, expiresAt: Instant?, vaultIds: Set<String>,
+    ): String {
+        val s = session.get(account.id) ?: throw IllegalStateException("locked")
+        val api = clientFor(account)
+        val userId = ApiModels.parseSession(api.get("/api/auth/session")).userId
+        // Which vaults have their own key must be current.
+        val vaults = ApiModels.parseVaults(api.get("/api/vaults")).filter { it.id in vaultIds }
+        try {
+            return IntegrationKeyIssuer(userId, s.derivedKey, s.privateKey, api::request)
+                .create(name, canWrite, expiresAt, vaults)
+        } finally {
+            // Personal vaults may have a new key now, even if a later step failed.
+            runCatching { syncAccount(account) }
+        }
+    }
+
+    fun revokeIntegrationKey(account: LinkedAccount, id: String) {
+        clientFor(account).delete("/api/integration-keys/$id")
     }
 
     fun deleteItem(item: Session.DecryptedItem) {
@@ -247,7 +304,7 @@ class VaultRepository(
             c.copy(vaults = c.vaults + EncryptedVaultCache.CachedVault(created.id, enc, null, null))
         }
         return session.findVault(created.id)
-            ?: Session.UnlockedVault(created.id, account.id, account.email, name, false)
+            ?: Session.UnlockedVault(created.id, account.id, account.email, name, isShared = false, usesOwnKey = false)
     }
 
     fun saveAutofillCredential(webDomain: String?, packageName: String?, username: String, password: String) {

@@ -294,6 +294,10 @@
             <span class="sidebar-item-icon" data-icon="link"></span>
             <span class="sidebar-item-name" data-i18n="devices.link">Vincular dispositivo</span>
           </button>
+          <button class="sidebar-item" id="btn-integrations">
+            <span class="sidebar-item-icon" data-icon="external"></span>
+            <span class="sidebar-item-name" data-i18n="integrations.title">Claves de API</span>
+          </button>
           <button class="sidebar-item" id="btn-manage-passkeys">
             <span class="sidebar-item-icon" data-icon="key"></span>
             <span class="sidebar-item-name" data-i18n="passkeyAuth.manage">Acceso con passkey</span>
@@ -920,6 +924,53 @@
     <div id="device-list" class="device-list"></div>
     <div class="modal-actions">
       <button class="btn btn-secondary" id="btn-close-devices" data-i18n="actions.close">Cerrar</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL: Integration keys (CLI, REST gateway, MCP).
+     ZERO-KNOWLEDGE: the key is generated here and shown once. The server gets
+     the hash of its auth half and the selected vault keys wrapped under the
+     other half, which never leaves this page. -->
+<div class="modal-overlay" id="modal-integrations">
+  <div class="modal">
+    <h3><span data-icon="external" data-icon-size="17"></span> <span data-i18n="integrations.title">Claves de API</span></h3>
+    <p class="label-hint" data-i18n="integrations.hint">Conecta scripts, servicios y asistentes de IA a las cajas fuertes que elijas, por línea de comandos, API REST o MCP.</p>
+    <div id="integration-form">
+      <div class="form-group">
+        <label for="integration-name" data-i18n="integrations.name">Nombre de la integración</label>
+        <input type="text" id="integration-name" placeholder="CI de producción" data-i18n-placeholder="integrations.namePlaceholder" maxlength="60" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="form-group">
+        <label data-i18n="integrations.vaults">Cajas fuertes a las que tendrá acceso</label>
+        <div id="integration-vaults" class="integration-vaults"></div>
+        <p id="integration-rekey-note" class="label-hint" style="display:none" data-i18n="integrations.rekeyNote">Una caja personal elegida recibirá su propia clave de cifrado. Las apps de Sésamo sin actualizar podrán leerla, pero no modificarla.</p>
+      </div>
+      <div class="integration-options">
+        <div class="form-group">
+          <label for="integration-access" data-i18n="integrations.access">Permiso</label>
+          <select id="integration-access" class="input">
+            <option value="read" data-i18n="integrations.read">Solo lectura</option>
+            <option value="write" data-i18n="integrations.write">Lectura y escritura</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="integration-expiry" data-i18n="integrations.expiry">Caducidad</label>
+          <select id="integration-expiry" class="input">
+            <option value="30" data-i18n="integrations.days30">30 días</option>
+            <option value="90" selected data-i18n="integrations.days90">90 días</option>
+            <option value="365" data-i18n="integrations.days365">1 año</option>
+            <option value="0" data-i18n="integrations.noExpiry">No caduca</option>
+          </select>
+        </div>
+      </div>
+      <button class="btn btn-primary" id="btn-create-integration" data-i18n="integrations.create" disabled>Crear clave</button>
+    </div>
+    <div id="integration-result" class="integration-result"></div>
+    <div class="extras-title device-list-title" data-i18n="integrations.list">Claves creadas</div>
+    <div id="integration-list" class="device-list"></div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" id="btn-close-integrations" data-i18n="actions.close">Cerrar</button>
     </div>
   </div>
 </div>

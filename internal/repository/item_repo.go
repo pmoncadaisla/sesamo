@@ -14,6 +14,30 @@ import (
 var ErrItemNotFound = errors.New("item not found")
 var ErrVersionConflict = errors.New("version conflict")
 
+// ErrStaleVaultKey: the item was encrypted with the master-derived key, but the
+// vault has had its own key since.
+var ErrStaleVaultKey = errors.New("vault key changed")
+
+// checkVaultKey refuses a write made with the wrong key. The lock waits for a
+// rekey in progress, and the second query then sees its outcome.
+func checkVaultKey(ctx context.Context, tx *sqlx.Tx, item *models.Item) error {
+	if item.OwnKey {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, "SELECT 1 FROM vaults WHERE id = $1 FOR KEY SHARE", item.VaultID); err != nil {
+		return fmt.Errorf("locking vault: %w", err)
+	}
+	var ownKey bool
+	err := tx.GetContext(ctx, &ownKey, "SELECT "+personalOwnKey+" FROM vaults v WHERE v.id = $1", item.VaultID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("checking vault key: %w", err)
+	}
+	if ownKey {
+		return ErrStaleVaultKey
+	}
+	return nil
+}
+
 // ItemWithAuthor is an item enriched with the email/display name of the user
 // who last modified it (empty strings when unknown).
 type ItemWithAuthor struct {
@@ -48,13 +72,25 @@ func NewItemRepository(db *sqlx.DB) ItemRepository {
 }
 
 func (r *itemRepo) Create(ctx context.Context, item *models.Item) error {
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("beginning item creation: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck — no-op after Commit
+	if err := checkVaultKey(ctx, tx, item); err != nil {
+		return err
+	}
+
 	query := `INSERT INTO items (vault_id, data_encrypted, updated_by)
 	           VALUES ($1, $2, $3)
 	           RETURNING id, version, created_at, updated_at`
-	err := r.db.QueryRowContext(ctx, query, item.VaultID, item.DataEncrypted, item.UpdatedBy).
+	err = tx.QueryRowContext(ctx, query, item.VaultID, item.DataEncrypted, item.UpdatedBy).
 		Scan(&item.ID, &item.Version, &item.CreatedAt, &item.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("creating item: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing item: %w", err)
 	}
 	return nil
 }
@@ -91,6 +127,10 @@ func (r *itemRepo) Update(ctx context.Context, item *models.Item) error {
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning item update transaction: %w", err)
+	}
+	if err := checkVaultKey(ctx, tx, item); err != nil {
+		_ = tx.Rollback()
+		return err
 	}
 
 	// Snapshot the CURRENT ciphertext into history BEFORE overwriting it.

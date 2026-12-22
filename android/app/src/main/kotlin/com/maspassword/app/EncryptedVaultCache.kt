@@ -13,7 +13,10 @@ class EncryptedVaultCache(private val context: Context) {
         val nameEncrypted: String,
         val teamId: String?,
         val encryptedVaultKey: String?,
-    )
+        val hasOwnKey: Boolean = false,
+    ) {
+        val usesOwnKey: Boolean get() = teamId != null || hasOwnKey
+    }
 
     data class CachedItem(
         val id: String,
@@ -57,6 +60,7 @@ class EncryptedVaultCache(private val context: Context) {
                             nameEncrypted = v.getString("nameEncrypted"),
                             teamId = if (v.isNull("teamId")) null else v.optString("teamId").ifEmpty { null },
                             encryptedVaultKey = if (v.isNull("encryptedVaultKey")) null else v.optString("encryptedVaultKey").ifEmpty { null },
+                            hasOwnKey = v.optBoolean("hasOwnKey", false),
                         ),
                     )
                 }
@@ -94,7 +98,8 @@ class EncryptedVaultCache(private val context: Context) {
                     .put("id", v.id)
                     .put("nameEncrypted", v.nameEncrypted)
                     .put("teamId", v.teamId ?: JSONObject.NULL)
-                    .put("encryptedVaultKey", v.encryptedVaultKey ?: JSONObject.NULL),
+                    .put("encryptedVaultKey", v.encryptedVaultKey ?: JSONObject.NULL)
+                    .put("hasOwnKey", v.hasOwnKey),
             )
         }
         val itemsArr = JSONArray()

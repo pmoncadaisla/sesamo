@@ -27,7 +27,9 @@ func Setup(
 	passkeyHandler *handler.PasskeyHandler,
 	accountResetHandler *handler.AccountResetHandler,
 	adminHandler *handler.AdminHandler,
+	integrationHandler *handler.IntegrationHandler,
 	deviceRepo repository.DeviceTokenRepository,
+	integrationKeyRepo repository.IntegrationKeyRepository,
 	jwtSecret string,
 	corsOrigins string,
 	iapEnabled bool,
@@ -77,6 +79,7 @@ func Setup(
 				"iap_enabled":        iapEnabled,
 				"sso_providers":      ssoHandler.ProviderList(),
 				"native_sso":         true,
+				"integration_keys":   true,
 				"signup_enabled":     signupEnabled,
 				"password_login":     passwordLoginEnabled,
 				"passkey_login":      true,
@@ -116,6 +119,19 @@ func Setup(
 	// Device tokens (mpd_*) take priority; anything else falls through to JWT/IAP.
 	authMiddleware = middleware.DeviceTokenAuth(deviceRepo, authMiddleware)
 
+	// Integration API: only integration keys, only the vaults they were granted.
+	// Ciphertext in and out; the sesamo CLI/gateway decrypts on the other side.
+	v1 := r.Group("/api/v1")
+	v1.Use(middleware.IntegrationKeyAuth(integrationKeyRepo))
+	v1.Use(audit.Middleware(auditEmails))
+	{
+		v1.GET("/me", integrationHandler.Self)
+		v1.GET("/vaults/:id/items", integrationHandler.ListItems)
+		v1.POST("/vaults/:id/items", integrationHandler.CreateItem)
+		v1.PUT("/vaults/:id/items/:itemId", integrationHandler.UpdateItem)
+		v1.DELETE("/vaults/:id/items/:itemId", integrationHandler.DeleteItem)
+	}
+
 	// Protected routes
 	api := r.Group("/api")
 	api.Use(authMiddleware)
@@ -144,6 +160,9 @@ func Setup(
 		api.GET("/vaults/:id/key", vaultHandler.GetVaultKey)
 		api.POST("/vaults/:id/share", vaultHandler.ShareVault)
 		api.GET("/vaults/:id/shares", vaultHandler.ListShares)
+		// Give a personal vault its own key (needed before an integration can use it)
+		api.GET("/vaults/:id/rekey", integrationHandler.RekeySnapshot)
+		api.POST("/vaults/:id/rekey", integrationHandler.RekeyApply)
 
 		// Items
 		api.GET("/vaults/:id/items", itemHandler.List)
@@ -178,6 +197,11 @@ func Setup(
 		api.POST("/devices", deviceHandler.Create)
 		api.GET("/devices", deviceHandler.List)
 		api.DELETE("/devices/:id", deviceHandler.Revoke)
+
+		// Integration keys (CLI, REST gateway, MCP): per-vault, revocable
+		api.POST("/integration-keys", integrationHandler.CreateKey)
+		api.GET("/integration-keys", integrationHandler.ListKeys)
+		api.DELETE("/integration-keys/:id", integrationHandler.RevokeKey)
 
 		// Admin-only global settings (auth middleware + admin email check)
 		admin := api.Group("/admin")
@@ -225,6 +249,8 @@ func Setup(
 	r.StaticFile("/duplicates.js", "web/duplicates.js")
 	r.StaticFile("/onboarding.js", "web/onboarding.js")
 	r.StaticFile("/qr.js", "web/qr.js")
+	r.StaticFile("/integration-key.js", "web/integration-key.js")
+	r.StaticFile("/integrations.js", "web/integrations.js")
 	r.StaticFile("/keystore.js", "web/keystore.js")
 	r.StaticFile("/export.js", "web/export.js")
 	r.StaticFile("/kdbx-read.js", "web/kdbx-read.js")
@@ -245,6 +271,7 @@ func Setup(
 		"/icons.js": true, "/attachments.js": true, "/sharelink.js": true,
 		"/duplicates.js": true, "/onboarding.js": true, "/qr.js": true,
 		"/keystore.js": true, "/export.js": true, "/kdbx-read.js": true,
+		"/integration-key.js": true, "/integrations.js": true,
 	}
 	r.Use(func(c *gin.Context) {
 		if jsPaths[c.Request.URL.Path] {

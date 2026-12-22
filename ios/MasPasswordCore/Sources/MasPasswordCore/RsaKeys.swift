@@ -67,6 +67,24 @@ public enum RsaKeys {
         )
     }
 
+    /// RSA-OAEP(SHA-256/MGF1-SHA-256) encrypt for the holder of `publicJwkJson`
+    /// (GET /api/users/:id/public-key). Mirrors `encryptWithPublicKey` on the web.
+    public static func rsaOaepEncrypt(publicJwkJson: String, plaintext: String) throws -> String {
+        let der = try JwkToDer.rsaPublicKeyDer(fromJwkJson: publicJwkJson)
+        let attributes: [CFString: Any] = [
+            kSecAttrKeyType: kSecAttrKeyTypeRSA,
+            kSecAttrKeyClass: kSecAttrKeyClassPublic,
+        ]
+        var error: Unmanaged<CFError>?
+        guard let key = SecKeyCreateWithData(der as CFData, attributes as CFDictionary, &error) else {
+            throw CryptoError.rsaFailed(cfErrorMessage(error, fallback: "SecKeyCreateWithData failed"))
+        }
+        guard let ciphertext = SecKeyCreateEncryptedData(key, .rsaEncryptionOAEPSHA256, Data(plaintext.utf8) as CFData, &error) else {
+            throw CryptoError.rsaFailed(cfErrorMessage(error, fallback: "RSA-OAEP encryption failed"))
+        }
+        return (ciphertext as Data).base64EncodedString()
+    }
+
     private static func cfErrorMessage(_ error: Unmanaged<CFError>?, fallback: String) -> String {
         guard let cfError = error?.takeRetainedValue() else { return fallback }
         return CFErrorCopyDescription(cfError) as String? ?? fallback

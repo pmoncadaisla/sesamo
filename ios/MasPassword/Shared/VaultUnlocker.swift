@@ -8,6 +8,7 @@ struct UnlockedVault: Identifiable, Equatable, Hashable, Sendable {
     let accountEmail: String
     let name: String
     let isShared: Bool
+    let usesOwnKey: Bool
 }
 
 struct DecryptedItem: Identifiable, Equatable, Sendable {
@@ -25,7 +26,7 @@ final class UnlockedSession: @unchecked Sendable {
     let accountId: String
     let email: String
     private(set) var derivedKey: Data
-    private let privateKey: SecKey?
+    let privateKey: SecKey?
     private var vaultKeys: [String: Data] = [:]
 
     private(set) var vaults: [UnlockedVault] = []
@@ -91,7 +92,7 @@ final class UnlockedSession: @unchecked Sendable {
             guard let name = try? VaultCrypto.decrypt(key: key, encoded: vault.nameEncrypted) else { continue }
             newVaults.append(UnlockedVault(
                 id: vault.id, accountId: accountId, accountEmail: email,
-                name: name, isShared: vault.teamId != nil
+                name: name, isShared: vault.teamId != nil, usesOwnKey: vault.usesOwnKey
             ))
         }
 
@@ -124,10 +125,11 @@ final class UnlockedSession: @unchecked Sendable {
     }
 
     private func resolveKey(for vault: VaultCache.CachedVault) -> Data? {
-        if let cached = vaultKeys[vault.id] { return cached }
         let key: Data?
-        if vault.teamId == nil {
+        if !vault.usesOwnKey {
             key = derivedKey
+        } else if let cached = vaultKeys[vault.id], cached != derivedKey {
+            return cached
         } else if let wrapped = vault.encryptedVaultKey, let privateKey {
             key = try? RsaKeys.unwrapVaultKey(privateKey: privateKey, encryptedVaultKey: wrapped)
         } else {

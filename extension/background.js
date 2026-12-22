@@ -15,6 +15,7 @@
 
 import { domainsMatch, domainsMatchItem, registrableDomain, sameServerOrigin } from './domain.js';
 import { generatePassword, generatePassphrase } from './generator.js';
+import { usesOwnKey, createIntegrationKey } from './integration-key.js';
 import { extractTotpConfig, generateTOTP } from './totp.js';
 import {
   ALG_ES256, FLAG_UP, FLAG_UV, FLAG_BE, FLAG_BS, FLAG_AT,
@@ -360,7 +361,8 @@ function touchActivity() { if (anyUnlocked()) scheduleAutoLock().catch(() => {})
 
 // --- API ---
 async function apiFor(baseUrl, bearer, method, path, body, { accountIdOn401 } = {}) {
-  const opts = { method, headers: { Accept: 'application/json' } };
+  // X-Sesamo-Own-Key: we understand has_own_key in vault listings.
+  const opts = { method, headers: { Accept: 'application/json', 'X-Sesamo-Own-Key': '1' } };
   if (bearer) opts.headers['Authorization'] = 'Bearer ' + bearer;
   if (body !== undefined) {
     opts.headers['Content-Type'] = 'application/json';
@@ -374,7 +376,9 @@ async function apiFor(baseUrl, bearer, method, path, body, { accountIdOn401 } = 
     else await lockAccount(accountIdOn401);
     throw new Error('session expired');
   }
-  if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+  if (!res.ok) {
+    throw Object.assign(new Error(data?.error?.message || `HTTP ${res.status}`), { code: data?.error?.code });
+  }
   return data;
 }
 
@@ -418,7 +422,7 @@ function sortItems(list) {
 }
 
 async function getVaultKey(acct, s, vault, wrappedOverride) {
-  if (!vault.team_id) return s.encKey;
+  if (!usesOwnKey(vault)) return s.encKey;
   if (s.vaultKeyCache[vault.id]) return s.vaultKeyCache[vault.id];
   if (!s.privateKey) return null;
   let encVaultKey = wrappedOverride || vault.encrypted_vault_key;
@@ -445,13 +449,13 @@ async function hydrateAccountFromCache(acct, cache) {
       let name = 'Bóveda';
       try { name = await decryptData(key, v.name_encrypted); } catch {}
       namesById[v.id] = name;
-      s.vaultsCache.push({ id: v.id, name_encrypted: v.name_encrypted, team_id: v.team_id || null, name, accountId: acct.id, accountEmail: acct.email });
+      s.vaultsCache.push({ id: v.id, name_encrypted: v.name_encrypted, team_id: v.team_id || null, has_own_key: !!v.has_own_key, name, accountId: acct.id, accountEmail: acct.email });
     } catch {}
   }
   for (const item of cache.items || []) {
     const owner = s.vaultsCache.find(v => v.id === item.vault_id);
     if (!owner) continue;
-    const key = owner.team_id ? s.vaultKeyCache[item.vault_id] : s.encKey;
+    const key = usesOwnKey(owner) ? s.vaultKeyCache[item.vault_id] : s.encKey;
     if (!key) continue;
     try {
       const data = JSON.parse(await decryptData(key, item.data_encrypted));
@@ -485,7 +489,7 @@ async function refreshAccount(acct) {
     let wrappedKey = null;
     let key;
     try {
-      if (vault.team_id) {
+      if (usesOwnKey(vault)) {
         const resp = await apiFor(acct.serverUrl, s.token, 'GET', `/api/vaults/${vault.id}/key`, undefined, { accountIdOn401: acct.id });
         wrappedKey = resp.encrypted_vault_key;
         key = await getVaultKey(acct, s, vault, wrappedKey);
@@ -497,8 +501,8 @@ async function refreshAccount(acct) {
 
     let name = 'Bóveda';
     try { name = await decryptData(key, vault.name_encrypted); } catch {}
-    nextVaults.push({ id: vault.id, name_encrypted: vault.name_encrypted, team_id: vault.team_id || null, name, accountId: acct.id, accountEmail: acct.email });
-    cachedVaults.push({ id: vault.id, name_encrypted: vault.name_encrypted, team_id: vault.team_id || null, encrypted_vault_key: wrappedKey });
+    nextVaults.push({ id: vault.id, name_encrypted: vault.name_encrypted, team_id: vault.team_id || null, has_own_key: !!vault.has_own_key, name, accountId: acct.id, accountEmail: acct.email });
+    cachedVaults.push({ id: vault.id, name_encrypted: vault.name_encrypted, team_id: vault.team_id || null, has_own_key: !!vault.has_own_key, encrypted_vault_key: wrappedKey });
 
     const items = (await apiFor(acct.serverUrl, s.token, 'GET', `/api/vaults/${vault.id}/items`, undefined, { accountIdOn401: acct.id })) || [];
     for (const item of items) {
@@ -886,6 +890,18 @@ async function persistLocalCache(accountId, updater) {
   await chrome.storage.local.set({ vaultCaches });
 }
 
+// Runs an item write; if the vault got its own key since we last synced, the
+// server refuses the old one: sync and try once more.
+async function withFreshVaultKey(acct, write) {
+  try {
+    return await write();
+  } catch (e) {
+    if (e.code !== 'STALE_VAULT_KEY') throw e;
+    await refreshAccount(acct);
+    return write();
+  }
+}
+
 async function saveNewItem(vaultId, data, preferredAccountId) {
   await ensureAllCachesPrimed();
   let acct = preferredAccountId ? findAccount(preferredAccountId) : null;
@@ -902,9 +918,14 @@ async function saveNewItem(vaultId, data, preferredAccountId) {
   if (!vault) vault = s.vaultsCache.find(v => !v.team_id) || s.vaultsCache[0];
   if (!vault) throw new Error('Vault not found');
 
-  const key = await getVaultKey(acct, s, vault);
-  const dataEnc = await encryptData(key, JSON.stringify(data));
-  const created = await apiFor(acct.serverUrl, s.token, 'POST', `/api/vaults/${vault.id}/items`, { data_encrypted: dataEnc }, { accountIdOn401: acct.id });
+  let dataEnc;
+  const created = await withFreshVaultKey(acct, async () => {
+    const target = s.vaultsCache.find(v => v.id === vault.id) || vault;
+    dataEnc = await encryptData(await getVaultKey(acct, s, target), JSON.stringify(data));
+    return apiFor(acct.serverUrl, s.token, 'POST', `/api/vaults/${vault.id}/items`, {
+      data_encrypted: dataEnc, own_key: usesOwnKey(target),
+    }, { accountIdOn401: acct.id });
+  });
   const entry = {
     accountId: acct.id, accountEmail: acct.email,
     vaultId: vault.id, vaultName: vault.name,
@@ -921,21 +942,28 @@ async function saveNewItem(vaultId, data, preferredAccountId) {
 
 async function updateItem(itemId, nextData, accountId) {
   await ensureAllCachesPrimed();
-  const item = findItemEntry(itemId, accountId);
+  let item = findItemEntry(itemId, accountId);
   if (!item) throw new Error('Item not found');
   const acct = findAccount(item.accountId);
   const s = ramSessions.get(item.accountId);
-  const vault = s?.vaultsCache.find(v => v.id === item.vaultId);
-  if (!acct || !s || !vault) throw new Error('Vault not found');
-  const key = await getVaultKey(acct, s, vault);
-  const merged = { ...item.data, ...nextData };
-  if ((merged.type || 'login') === 'login' && merged.password && merged.password !== item.data?.password) {
-    merged.pwChangedAt = Date.now();
-  }
-  const dataEnc = await encryptData(key, JSON.stringify(merged));
-  const updated = await apiFor(acct.serverUrl, s.token, 'PUT', `/api/vaults/${item.vaultId}/items/${itemId}`, {
-    data_encrypted: dataEnc, version: item.version || 1,
-  }, { accountIdOn401: acct.id });
+  if (!acct || !s) throw new Error('Vault not found');
+  let merged;
+  let dataEnc;
+  const updated = await withFreshVaultKey(acct, async () => {
+    // Looked up again on a retry: the sync replaces both.
+    item = findItemEntry(itemId, acct.id);
+    if (!item) throw new Error('Item not found');
+    const vault = s.vaultsCache.find(v => v.id === item.vaultId);
+    if (!vault) throw new Error('Vault not found');
+    merged = { ...item.data, ...nextData };
+    if ((merged.type || 'login') === 'login' && merged.password && merged.password !== item.data?.password) {
+      merged.pwChangedAt = Date.now();
+    }
+    dataEnc = await encryptData(await getVaultKey(acct, s, vault), JSON.stringify(merged));
+    return apiFor(acct.serverUrl, s.token, 'PUT', `/api/vaults/${item.vaultId}/items/${itemId}`, {
+      data_encrypted: dataEnc, version: item.version || 1, own_key: usesOwnKey(vault),
+    }, { accountIdOn401: acct.id });
+  });
   item.data = merged;
   item.version = updated?.version ?? (item.version || 1) + 1;
   sortItems(s.allItemsCache);
@@ -960,6 +988,44 @@ async function deleteItem(itemId, accountId) {
   });
   await updateActiveBadge();
   return { ok: true };
+}
+
+// --- Integration keys (CLI, REST gateway, MCP) ---
+function integrationSession(accountId) {
+  const acct = findAccount(accountId);
+  const s = ramSessions.get(accountId);
+  if (!acct || !s?.encKey || !s.token) throw new Error('Locked');
+  const api = (method, path, body) => apiFor(acct.serverUrl, s.token, method, path, body, { accountIdOn401: acct.id });
+  return { acct, s, api };
+}
+
+async function listIntegrations(accountId) {
+  const { acct, s, api } = integrationSession(accountId);
+  await refreshAccount(acct); // the vault list must be current before granting
+  const keys = await api('GET', '/api/integration-keys');
+  // A server from before integration keys answers with the web app's HTML.
+  if (!Array.isArray(keys)) return { unsupported: true };
+  return {
+    keys,
+    serverUrl: acct.serverUrl,
+    vaults: s.vaultsCache.map(v => ({ id: v.id, name: v.name, shared: !!v.team_id, needsRekey: !usesOwnKey(v) })),
+  };
+}
+
+async function createIntegration({ accountId, name, access, expiresAt, vaultIds }) {
+  const { acct, s, api } = integrationSession(accountId);
+  if (!s.privateKey) throw new Error('Locked');
+  const { user_id: userId } = await api('GET', '/api/auth/session');
+  try {
+    return await createIntegrationKey({
+      api, name, access, expiresAt, userId,
+      vaults: s.vaultsCache.filter(v => vaultIds.includes(v.id)),
+      masterKey: s.encKey, privateKey: s.privateKey,
+    });
+  } finally {
+    // Personal vaults may have a new key now, even if a later step failed.
+    await refreshAccount(acct).catch(() => {});
+  }
 }
 
 // --- Pending save ---
@@ -1437,6 +1503,22 @@ async function handleMessage(msg, sender) {
       if (!fromPopup) return { error: 'Forbidden' };
       touchActivity();
       return { ok: true, item: await updateItem(msg.itemId, msg.data, msg.accountId) };
+
+    case 'integrationList':
+      if (!fromPopup) return { error: 'Forbidden' };
+      touchActivity();
+      return listIntegrations(msg.accountId);
+
+    case 'integrationCreate':
+      if (!fromPopup) return { error: 'Forbidden' };
+      touchActivity();
+      return { token: await createIntegration(msg) };
+
+    case 'integrationRevoke':
+      if (!fromPopup) return { error: 'Forbidden' };
+      touchActivity();
+      await integrationSession(msg.accountId).api('DELETE', `/api/integration-keys/${encodeURIComponent(msg.id)}`);
+      return { ok: true };
 
     case 'deleteItem':
       if (!fromPopup) return { error: 'Forbidden' };

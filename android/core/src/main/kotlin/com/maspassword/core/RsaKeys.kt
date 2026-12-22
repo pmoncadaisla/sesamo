@@ -9,6 +9,7 @@ import java.security.interfaces.RSAPrivateKey
 import java.security.spec.MGF1ParameterSpec
 import java.security.spec.RSAPrivateCrtKeySpec
 import java.security.spec.RSAPrivateKeySpec
+import java.security.spec.RSAPublicKeySpec
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
@@ -33,6 +34,37 @@ import javax.crypto.spec.PSource
  */
 object RsaKeys {
 
+    private fun param(jwk: JSONObject, name: String): BigInteger {
+        val kty = jwk.optString("kty")
+        if (kty != "RSA") throw CryptoException("unsupported JWK kty '$kty' (expected RSA)")
+        val b64u = if (jwk.isNull(name)) "" else jwk.optString(name)
+        if (b64u.isEmpty()) throw CryptoException("JWK is missing parameter '$name'")
+        val bytes = try {
+            Base64.getUrlDecoder().decode(b64u)
+        } catch (e: IllegalArgumentException) {
+            throw CryptoException("JWK parameter '$name' is not base64url", e)
+        }
+        return BigInteger(1, bytes)
+    }
+
+    private val oaep = OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT)
+
+    /**
+     * RSA-OAEP encrypt a UTF-8 string for the holder of [publicJwkJson]
+     * (GET /api/users/:id/public-key). Mirrors `encryptWithPublicKey`.
+     */
+    fun rsaOaepEncrypt(publicJwkJson: String, plaintext: String): String = try {
+        val jwk = JSONObject(publicJwkJson)
+        val key = KeyFactory.getInstance("RSA").generatePublic(RSAPublicKeySpec(param(jwk, "n"), param(jwk, "e")))
+        val cipher = Cipher.getInstance("RSA/ECB/OAEPPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key, oaep)
+        Base64.getEncoder().encodeToString(cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8)))
+    } catch (e: JSONException) {
+        throw CryptoException("public key is not JWK JSON", e)
+    } catch (e: GeneralSecurityException) {
+        throw CryptoException("RSA-OAEP encryption failed", e)
+    }
+
     /** Parse a WebCrypto RSA private JWK (JSON string) into an RSAPrivateKey. */
     fun privateKeyFromJwk(jwkJson: String): RSAPrivateKey {
         val jwk = try {
@@ -40,19 +72,7 @@ object RsaKeys {
         } catch (e: JSONException) {
             throw CryptoException("private key blob is not JWK JSON", e)
         }
-        val kty = jwk.optString("kty")
-        if (kty != "RSA") throw CryptoException("unsupported JWK kty '$kty' (expected RSA)")
-
-        fun param(name: String): BigInteger {
-            val b64u = if (jwk.isNull(name)) "" else jwk.optString(name)
-            if (b64u.isEmpty()) throw CryptoException("JWK is missing parameter '$name'")
-            val bytes = try {
-                Base64.getUrlDecoder().decode(b64u)
-            } catch (e: IllegalArgumentException) {
-                throw CryptoException("JWK parameter '$name' is not base64url", e)
-            }
-            return BigInteger(1, bytes)
-        }
+        fun param(name: String) = param(jwk, name)
 
         val hasCrt = !jwk.isNull("p") && !jwk.isNull("q") && !jwk.isNull("dp") &&
             !jwk.isNull("dq") && !jwk.isNull("qi")
@@ -90,9 +110,6 @@ object RsaKeys {
         }
         try {
             val cipher = Cipher.getInstance("RSA/ECB/OAEPPadding")
-            val oaep = OAEPParameterSpec(
-                "SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT,
-            )
             cipher.init(Cipher.DECRYPT_MODE, privateKey, oaep)
             return String(cipher.doFinal(ct), Charsets.UTF_8)
         } catch (e: GeneralSecurityException) {

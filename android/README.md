@@ -15,6 +15,7 @@ Cliente nativo en Kotlin (Material 3, API 26+) con **AutofillService** del siste
   - Emparejamiento estricto por dominio registrable (eTLD+1) para logins, selector manual para apps nativas y soporte para tarjetas.
   - `SaveInfo` + `onSaveRequest` para guardar o actualizar contraseñas enviadas desde otras apps/navegadores.
   - Autocopia de código 2FA (marcado `EXTRA_IS_SENSITIVE`, limpieza a los 45 s).
+- **Claves de API** (Ajustes › Claves de API): crea y revoca claves para la CLI, la API REST y MCP, y elige qué bóvedas abre cada una. Ver [`docs/integrations.md`](../docs/integrations.md).
 - **Localización**: español (`values-es`) e inglés (`values`).
 
 ## Compilar y probar

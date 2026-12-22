@@ -1,12 +1,17 @@
 import Foundation
 import MasPasswordCore
 
-enum ApiClientError: Error, LocalizedError {
+enum ApiClientError: Error, LocalizedError, ApiCodedError {
     case unauthorized(String)
-    case server(status: Int, message: String)
+    case server(status: Int, message: String, code: String = "")
     case iapBlocked
     case invalidResponse
     case network(Error)
+
+    var apiCode: String {
+        if case .server(_, _, let code) = self { return code }
+        return ""
+    }
 
     var errorDescription: String? {
         switch self {
@@ -14,7 +19,7 @@ enum ApiClientError: Error, LocalizedError {
             return L10n.isSpanish
                 ? "Dispositivo no autorizado: \(message). Vuelve a iniciar sesión."
                 : "Device not authorized: \(message). Please sign in again."
-        case .server(let status, let message):
+        case .server(let status, let message, _):
             return message.isEmpty ? "HTTP \(status)" : message
         case .iapBlocked:
             return L10n.isSpanish
@@ -103,21 +108,38 @@ final class ApiClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
 
     // MARK: - Items
 
-    func createItem(vaultId: String, dataEncrypted: String) async throws -> ApiModels.EncryptedItem {
-        let body = try JSONSerialization.data(withJSONObject: ["data_encrypted": dataEncrypted])
+    /// `ownKey` states which key encrypted the data, so the server can refuse
+    /// one made with a key the vault no longer uses (STALE_VAULT_KEY).
+    func createItem(vaultId: String, dataEncrypted: String, ownKey: Bool) async throws -> ApiModels.EncryptedItem {
+        let body = try JSONSerialization.data(withJSONObject: ["data_encrypted": dataEncrypted, "own_key": ownKey] as [String: Any])
         return try ApiModels.parseItem(await request(method: "POST", path: "/api/vaults/\(vaultId)/items", body: body))
     }
 
-    func updateItem(vaultId: String, itemId: String, dataEncrypted: String, version: Int) async throws -> ApiModels.EncryptedItem {
+    func updateItem(vaultId: String, itemId: String, dataEncrypted: String, version: Int, ownKey: Bool) async throws -> ApiModels.EncryptedItem {
         let body = try JSONSerialization.data(withJSONObject: [
             "data_encrypted": dataEncrypted,
             "version": version,
+            "own_key": ownKey,
         ] as [String: Any])
         return try ApiModels.parseItem(await request(method: "PUT", path: "/api/vaults/\(vaultId)/items/\(itemId)", body: body))
     }
 
     func deleteItem(vaultId: String, itemId: String) async throws {
         _ = try await request(method: "DELETE", path: "/api/vaults/\(vaultId)/items/\(itemId)")
+    }
+
+    // MARK: - Integration keys
+
+    func fetchIntegrationKeys() async throws -> [IntegrationKeyInfo] {
+        try IntegrationKeyInfo.parseList(await request(method: "GET", path: "/api/integration-keys"))
+    }
+
+    func revokeIntegrationKey(id: String) async throws {
+        _ = try await request(method: "DELETE", path: "/api/integration-keys/\(id)")
+    }
+
+    func send(_ method: String, _ path: String, _ json: [String: Any]?) async throws -> String {
+        try await request(method: method, path: path, body: json.map { try JSONSerialization.data(withJSONObject: $0) })
     }
 
     // MARK: - Audit (best effort)
@@ -144,6 +166,8 @@ final class ApiClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         guard let url = URL(string: cleanBase + path) else { throw ApiClientError.invalidResponse }
         var req = URLRequest(url: url)
         req.httpMethod = method
+        // We understand has_own_key in vault listings.
+        req.setValue("1", forHTTPHeaderField: "X-Sesamo-Own-Key")
         if let token, !token.isEmpty {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -175,7 +199,7 @@ final class ApiClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
             if http.statusCode == 401 {
                 throw ApiClientError.unauthorized(msg.isEmpty ? "HTTP 401" : msg)
             }
-            throw ApiClientError.server(status: http.statusCode, message: msg)
+            throw ApiClientError.server(status: http.statusCode, message: msg, code: apiErr?.code ?? "")
         }
         return text
     }

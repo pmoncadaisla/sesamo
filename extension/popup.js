@@ -3,6 +3,7 @@
 // ============================================================
 
 import { domainsMatchItem } from './domain.js';
+import { expiryFromDays, keyStatus } from './integration-key.js';
 import { extractTotpConfig, generateTOTP } from './totp.js';
 import { generatePassword, generatePassphrase, passwordStrength } from './generator.js';
 
@@ -116,6 +117,39 @@ const STRINGS = {
     'set.neverSites': 'Sitios donde nunca guardar',
     'set.neverNone': 'Ninguno',
     'set.shortcut': 'Atajo de autocompletado: Ctrl+Shift+L (⌘+Shift+L en Mac).',
+    'int.title': 'Claves de API',
+    'int.hint': 'Conecta scripts, servicios y asistentes de IA a las cajas fuertes que elijas, por línea de comandos, API REST o MCP.',
+    'int.account': 'Cuenta',
+    'int.loading': 'Cargando…',
+    'int.unsupported': 'El servidor de esta cuenta todavía no admite claves de API.',
+    'int.name': 'Nombre de la integración',
+    'int.namePh': 'CI de producción',
+    'int.vaults': 'Cajas fuertes a las que tendrá acceso',
+    'int.shared': 'compartida',
+    'int.rekey': 'Una caja personal elegida recibirá su propia clave de cifrado. Las apps de Sésamo sin actualizar podrán leerla, pero no modificarla.',
+    'int.access': 'Permiso',
+    'int.read': 'Solo lectura',
+    'int.write': 'Lectura y escritura',
+    'int.expiry': 'Caducidad',
+    'int.days30': '30 días',
+    'int.days90': '90 días',
+    'int.days365': '1 año',
+    'int.noExpiry': 'No caduca',
+    'int.expiresOn': 'Caduca el {date}',
+    'int.create': 'Crear clave',
+    'int.creating': 'Creando…',
+    'int.once': 'Cópiala antes de cerrar esta ventana: no se volverá a mostrar. Quien la tenga puede abrir las cajas elegidas.',
+    'int.copy': 'Copiar clave',
+    'int.use': 'Para usarla: sesamo login --url {url}',
+    'int.list': 'Claves creadas',
+    'int.none': 'Todavía no has creado ninguna.',
+    'int.never': 'Sin usar',
+    'int.lastUsed': 'Último uso: {date}',
+    'int.revoke': 'Revocar',
+    'int.confirm': '¿Seguro?',
+    'int.revoked': 'Revocada',
+    'int.expired': 'Caducada',
+    'int.noAccess': 'caja sin acceso',
     'set.logout': 'Desvincular y cerrar sesión',
     'totp.invalid': 'Secreto no válido',
     'untitled': 'Sin título',
@@ -234,6 +268,39 @@ const STRINGS = {
     'set.neverSites': 'Never save on sites',
     'set.neverNone': 'None',
     'set.shortcut': 'Autofill shortcut: Ctrl+Shift+L (⌘+Shift+L on Mac).',
+    'int.title': 'API keys',
+    'int.hint': 'Connect scripts, services and AI assistants to the vaults you choose, from the command line, a REST API or MCP.',
+    'int.account': 'Account',
+    'int.loading': 'Loading…',
+    'int.unsupported': "This account's server does not support API keys yet.",
+    'int.name': 'Integration name',
+    'int.namePh': 'Production CI',
+    'int.vaults': 'Vaults it can open',
+    'int.shared': 'shared',
+    'int.rekey': 'A selected personal vault will get its own encryption key. Sésamo apps that are not up to date will be able to read it but not change it.',
+    'int.access': 'Permission',
+    'int.read': 'Read only',
+    'int.write': 'Read and write',
+    'int.expiry': 'Expires',
+    'int.days30': '30 days',
+    'int.days90': '90 days',
+    'int.days365': '1 year',
+    'int.noExpiry': 'Never expires',
+    'int.expiresOn': 'Expires on {date}',
+    'int.create': 'Create key',
+    'int.creating': 'Creating…',
+    'int.once': "Copy it before closing this window: it won't be shown again. Anyone who has it can open the selected vaults.",
+    'int.copy': 'Copy key',
+    'int.use': 'To use it: sesamo login --url {url}',
+    'int.list': 'Your keys',
+    'int.none': 'You have not created any yet.',
+    'int.never': 'Never used',
+    'int.lastUsed': 'Last used: {date}',
+    'int.revoke': 'Revoke',
+    'int.confirm': 'Sure?',
+    'int.revoked': 'Revoked',
+    'int.expired': 'Expired',
+    'int.noAccess': 'vault without access',
     'set.logout': 'Unlink and sign out',
     'totp.invalid': 'Invalid secret',
     'untitled': 'Untitled',
@@ -582,6 +649,105 @@ $('btn-logout').addEventListener('click', async () => {
   const target = lastStatus?.activeAccountId !== lastStatus?.allAccountsId ? lastStatus?.activeAccountId : undefined;
   await send({ type: 'logout', accountId: target });
   await routeFromStatus();
+});
+
+// --- Integration keys (CLI, REST gateway, MCP) ---
+$('btn-set-integrations').addEventListener('click', async () => {
+  const open = (lastStatus?.accounts || []).filter(a => a.unlocked);
+  if (!open.length) return toast(t('acct.locked'));
+  const sel = $('int-account');
+  sel.innerHTML = open.map(a => `<option value="${esc(a.id)}">${esc(a.email)} · ${esc(a.host)}</option>`).join('');
+  if (open.some(a => a.id === lastStatus.activeAccountId)) sel.value = lastStatus.activeAccountId;
+  $('int-account-wrap').style.display = open.length > 1 ? '' : 'none';
+  showScreen('screen-integrations');
+  await loadIntegrations();
+});
+$('int-account').addEventListener('change', loadIntegrations);
+$('btn-int-back').addEventListener('click', () => {
+  $('int-result').innerHTML = ''; // the key is shown once
+  openSettings();
+});
+
+const intChecked = () => [...document.querySelectorAll('#int-vaults input:checked')];
+function updateIntForm() {
+  const checked = intChecked();
+  $('btn-int-create').disabled = !checked.length || !$('int-name').value.trim();
+  $('int-rekey').style.display = checked.some(c => c.dataset.rekey) ? '' : 'none';
+}
+$('int-name').addEventListener('input', updateIntForm);
+$('int-vaults').addEventListener('change', updateIntForm);
+
+async function loadIntegrations() {
+  const accountId = $('int-account').value;
+  $('int-form').style.display = 'none';
+  $('int-list-title').style.display = 'none';
+  $('int-result').innerHTML = '';
+  $('int-list').innerHTML = '';
+  $('int-status').textContent = t('int.loading');
+  const r = await send({ type: 'integrationList', accountId });
+  if ($('int-account').value !== accountId) return;
+  $('int-status').textContent = r?.unsupported ? t('int.unsupported') : (r?.error || '');
+  if (!r?.keys) return;
+  $('int-form').style.display = '';
+  $('int-vaults').innerHTML = r.vaults.map(v => `
+    <label><input type="checkbox" value="${esc(v.id)}"${v.needsRekey ? ' data-rekey="1"' : ''}> <span>${esc(v.name)}${v.shared ? ` · ${esc(t('int.shared'))}` : ''}</span></label>`).join('');
+  updateIntForm();
+  renderIntegrations(r, accountId);
+}
+
+function renderIntegrations({ keys, vaults }, accountId) {
+  const day = s => new Date(s).toLocaleDateString(LOCALE);
+  const names = Object.fromEntries(vaults.map(v => [v.id, v.name]));
+  $('int-list-title').style.display = '';
+  $('int-list').innerHTML = keys.map(k => {
+    const st = keyStatus(k);
+    const meta = [
+      st === 'active' ? '' : t(`int.${st}`),
+      t(k.access === 'write' ? 'int.write' : 'int.read'),
+      k.last_used_at ? t('int.lastUsed', { date: day(k.last_used_at) }) : t('int.never'),
+      st !== 'active' ? '' : k.expires_at ? t('int.expiresOn', { date: day(k.expires_at) }) : t('int.noExpiry'),
+    ].filter(Boolean).join(' · ');
+    return `<div class="acct-row${st === 'active' ? '' : ' int-row-off'}">
+      <div class="acct-row-info">
+        <div class="acct-row-email">${esc(k.name)}</div>
+        <div class="acct-row-sub">${esc(k.vault_ids.map(id => names[id] || t('int.noAccess')).join(', '))}</div>
+        <div class="acct-row-sub">${esc(meta)}</div>
+      </div>
+      ${st === 'revoked' ? '' : `<button class="detail-copy-btn" data-int="${esc(k.id)}">${esc(t('int.revoke'))}</button>`}
+    </div>`;
+  }).join('') || `<p class="hint">${esc(t('int.none'))}</p>`;
+  $('int-list').querySelectorAll('[data-int]').forEach(b => b.addEventListener('click', async () => {
+    if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = t('int.confirm'); return; }
+    const r = await send({ type: 'integrationRevoke', accountId, id: b.dataset.int });
+    toast(r?.error || t('int.revoked'));
+    await loadIntegrations();
+  }));
+}
+
+$('int-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const accountId = $('int-account').value;
+  const btn = $('btn-int-create');
+  btn.disabled = true;
+  btn.textContent = t('int.creating');
+  const r = await send({
+    type: 'integrationCreate', accountId,
+    name: $('int-name').value.trim(), access: $('int-access').value,
+    expiresAt: expiryFromDays($('int-expiry').value), vaultIds: intChecked().map(c => c.value),
+  });
+  btn.textContent = t('int.create');
+  if (!r?.token) toast(r?.error || 'Error');
+  else $('int-name').value = '';
+  await loadIntegrations();
+  if (!r?.token) return;
+  const server = lastStatus.accounts.find(a => a.id === accountId)?.serverUrl || '';
+  $('int-form').style.display = 'none';
+  $('int-result').innerHTML = `
+    <textarea class="int-token" id="int-token" rows="3" readonly spellcheck="false">${esc(r.token)}</textarea>
+    <button class="btn btn-primary btn-block" id="btn-int-copy" style="margin-top:8px">${esc(t('int.copy'))}</button>
+    <p class="hint">${esc(t('int.once'))}</p>
+    <p class="hint mono">${esc(t('int.use', { url: server }))}</p>`;
+  $('btn-int-copy').addEventListener('click', () => copySecret(r.token, true));
 });
 
 async function patchSetting(patch) {

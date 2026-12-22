@@ -305,6 +305,7 @@
       <div class="section-label" style="padding:0 0 6px" data-i18n="acct.connected"></div>
       <div id="set-accounts-list"></div>
       <button class="btn btn-secondary btn-block" id="btn-set-add-acct" data-i18n="acct.add" style="margin:6px 0 14px"></button>
+      <button class="btn btn-secondary btn-block" id="btn-set-integrations" data-i18n="int.title" style="margin:0 0 14px"></button>
       <div class="form-group">
         <label data-i18n="set.autoLock"></label>
         <select id="set-autolock">
@@ -337,6 +338,56 @@
       <p class="hint" data-i18n="set.shortcut" style="margin-top:12px"></p>
       <button class="btn btn-secondary btn-block" id="btn-set-web" data-i18n="login.openWeb" style="margin-top:12px"></button>
       <button class="btn btn-danger btn-block" id="btn-logout" data-i18n="set.logout" style="margin-top:8px"></button>
+    </div>
+  </div>
+
+  <!-- Integration keys screen (CLI, REST gateway, MCP) -->
+  <div id="screen-integrations" class="screen">
+    <header class="topbar">
+      <button class="btn-icon" id="btn-int-back" data-i18n-title="detail.back">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="m15 18-6-6 6-6"/></svg>
+      </button>
+      <h2 class="topbar-title" data-i18n="int.title"></h2>
+      <span class="topbar-spacer"></span>
+    </header>
+    <div class="popup-body">
+      <p class="hint" data-i18n="int.hint" style="margin:0 0 12px"></p>
+      <div class="form-group" id="int-account-wrap">
+        <label for="int-account" data-i18n="int.account"></label>
+        <select id="int-account"></select>
+      </div>
+      <p class="hint" id="int-status"></p>
+      <form id="int-form" style="display:none">
+        <div class="form-group">
+          <label for="int-name" data-i18n="int.name"></label>
+          <input type="text" id="int-name" maxlength="60" autocomplete="off" spellcheck="false" data-i18n-ph="int.namePh">
+        </div>
+        <div class="form-group">
+          <label data-i18n="int.vaults"></label>
+          <div id="int-vaults" class="int-vaults"></div>
+          <p class="hint" id="int-rekey" data-i18n="int.rekey" style="display:none"></p>
+        </div>
+        <div class="form-group">
+          <label for="int-access" data-i18n="int.access"></label>
+          <select id="int-access">
+            <option value="read" data-i18n="int.read"></option>
+            <option value="write" data-i18n="int.write"></option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="int-expiry" data-i18n="int.expiry"></label>
+          <select id="int-expiry">
+            <option value="30" data-i18n="int.days30"></option>
+            <option value="90" data-i18n="int.days90" selected></option>
+            <option value="365" data-i18n="int.days365"></option>
+            <option value="0" data-i18n="int.noExpiry"></option>
+          </select>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block" id="btn-int-create" data-i18n="int.create" disabled></button>
+      </form>
+      <div id="int-result"></div>
+      <div class="section-label" id="int-list-title" data-i18n="int.list" style="padding:14px 0 6px;display:none"></div>
+      <div id="int-list"></div>
     </div>
   </div>
 
