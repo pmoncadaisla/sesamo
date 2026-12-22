@@ -139,4 +139,13 @@
     <string name="error_encryption_not_setup">Esta cuenta aún no tiene cifrado — entra primero en la web.</string>
     <string name="error_token_rejected">El servidor rechazó este token (revocado o no válido).</string>
     <string name="error_token_revoked">Este dispositivo fue revocado. Inicia sesión de nuevo.</string>
+
+    <string name="acct_connected">Cuentas conectadas</string>
+    <string name="acct_switch_title">Cambiar de cuenta</string>
+    <string name="acct_switch_btn">Cambiar cuenta</string>
+    <string name="acct_all_fmt">Todas las cuentas (%1$d)</string>
+    <string name="acct_add">+ Añadir cuenta…</string>
+    <string name="acct_lock_all">Bloquear todas las cuentas</string>
+    <string name="acct_open">Desbloqueada</string>
+    <string name="acct_locked">Bloqueada</string>
 </resources>

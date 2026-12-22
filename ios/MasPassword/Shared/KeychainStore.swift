@@ -1,28 +1,62 @@
 import Foundation
 import Security
 import LocalAuthentication
+import CryptoKit
 
-/// The linked account record stored in the shared Keychain group.
-/// Contains the revocable `mpd_...` device token, NEVER the master password
+/// A linked Sésamo account stored in the shared Keychain.
+/// Holds the revocable `mpd_...` device token, NEVER the master password
 /// or any derived/vault key.
-struct LinkedAccount: Codable, Equatable, Sendable {
+struct LinkedAccount: Codable, Equatable, Hashable, Identifiable, Sendable {
     var serverUrl: String
     var email: String
     var token: String
     var deviceId: String?
     var displayName: String
     var linkedAt: Date
+
+    /// Stable canonical identifier allowing multiple accounts on the same
+    /// server as well as accounts across different servers.
+    var id: String {
+        "\(serverUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased())|\(email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+    }
+
+    /// Filesystem-safe 16-hex-char slug derived from `id`.
+    var storageKey: String {
+        let digest = SHA256.hash(data: Data(id.utf8))
+        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    var hostLabel: String {
+        URL(string: serverUrl)?.host?.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression) ?? serverUrl
+    }
+
+    var shortLabel: String {
+        displayName.trimmingCharacters(in: .whitespaces).isEmpty ? email : displayName
+    }
+
+    var colorIndex: Int {
+        let bytes = Data(SHA256.hash(data: Data(id.utf8)))
+        return Int(bytes.first ?? 0) % 6
+    }
+
+    var initials: String {
+        let src = shortLabel
+        let parts = src.split(whereSeparator: { $0 == " " || $0 == "." || $0 == "@" || $0 == "_" || $0 == "-" })
+        if parts.count >= 2, let a = parts[0].first, let b = parts[1].first {
+            return "\(a)\(b)".uppercased()
+        }
+        return String(src.prefix(1)).uppercased().ifEmpty("S")
+    }
 }
 
-/// Keychain wrapper for:
-///  1. The `LinkedAccount` record (`AfterFirstUnlockThisDeviceOnly`).
-///  2. The OPTIONAL biometric-protected 32-byte PBKDF2 derived key
-///     (`WhenPasscodeSetThisDeviceOnly` + `.biometryCurrentSet`).
-///
-/// The master password is NEVER written to Keychain. On unsigned macOS builds
-/// where Keychain access-group / data-protection entitlements return
-/// `errSecMissingEntitlement` (-34018), account storage falls back cleanly to
-/// the standard login Keychain and biometric key storage reports `.entitlementMissing`.
+private extension String {
+    func ifEmpty(_ fallback: String) -> String { isEmpty ? fallback : self }
+}
+
+/// Keychain wrapper storing:
+///  1. All linked accounts as a JSON array in a single Keychain item
+///     (automatically reads legacy single-account JSON without losing access).
+///  2. Optional per-account biometric-protected 32-byte PBKDF2 derived keys.
 enum KeychainStore {
 
     enum KeychainError: Error, Equatable, LocalizedError {
@@ -43,13 +77,30 @@ enum KeychainStore {
         }
     }
 
-    // MARK: - Linked account
+    // MARK: - Accounts (multi-account with seamless single-account migration)
 
-    static func saveAccount(_ account: LinkedAccount) throws {
-        guard let data = try? JSONEncoder().encode(account) else {
+    static func loadAccounts() -> [LinkedAccount] {
+        var query = accountQuery()
+        query[kSecReturnData] = true
+        query[kSecMatchLimit] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess, let data = result as? Data else { return [] }
+        if let list = try? JSONDecoder().decode([LinkedAccount].self, from: data) {
+            return list
+        }
+        if let single = try? JSONDecoder().decode(LinkedAccount.self, from: data) {
+            return [single]
+        }
+        return []
+    }
+
+    static func saveAccounts(_ accounts: [LinkedAccount]) throws {
+        SecItemDelete(accountQuery() as CFDictionary)
+        guard !accounts.isEmpty else { return }
+        guard let data = try? JSONEncoder().encode(accounts) else {
             throw KeychainError.encoding
         }
-        SecItemDelete(accountQuery() as CFDictionary)
         var attrs = accountQuery()
         attrs[kSecValueData] = data
         attrs[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -59,18 +110,24 @@ enum KeychainStore {
         }
     }
 
-    static func loadAccount() -> LinkedAccount? {
-        var query = accountQuery()
-        query[kSecReturnData] = true
-        query[kSecMatchLimit] = kSecMatchLimitOne
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess, let data = result as? Data else { return nil }
-        return try? JSONDecoder().decode(LinkedAccount.self, from: data)
+    @discardableResult
+    static func upsertAccount(_ account: LinkedAccount) throws -> [LinkedAccount] {
+        var list = loadAccounts()
+        if let idx = list.firstIndex(where: { $0.id == account.id }) {
+            list[idx] = account
+        } else {
+            list.append(account)
+        }
+        try saveAccounts(list)
+        return list
     }
 
-    static func deleteAccount() {
-        SecItemDelete(accountQuery() as CFDictionary)
+    @discardableResult
+    static func deleteAccount(id: String) -> [LinkedAccount] {
+        var list = loadAccounts()
+        list.removeAll { $0.id == id }
+        try? saveAccounts(list)
+        return list
     }
 
     private static func accountQuery() -> [CFString: Any] {
@@ -81,7 +138,7 @@ enum KeychainStore {
         ]
     }
 
-    // MARK: - Optional biometric-protected derived key
+    // MARK: - Per-account biometric-protected derived key
 
     static func canUseBiometricKeyStorage() -> Bool {
         let ctx = LAContext()
@@ -96,12 +153,10 @@ enum KeychainStore {
         return ctx.biometryType
     }
 
-    /// Persist the 32-byte derived AES key protected by Face ID / Touch ID
-    /// (`.biometryCurrentSet` invalidates the key if new biometrics are enrolled).
-    static func saveBiometricKey(_ derivedKey: Data) throws {
+    static func saveBiometricKey(_ derivedKey: Data, forAccountKey storageKey: String) throws {
         guard derivedKey.count == 32 else { throw KeychainError.encoding }
         guard canUseBiometricKeyStorage() else { throw KeychainError.biometryUnavailable }
-        deleteBiometricKey()
+        deleteBiometricKey(forAccountKey: storageKey)
 
         var cfError: Unmanaged<CFError>?
         guard let access = SecAccessControlCreateWithFlags(
@@ -116,7 +171,7 @@ enum KeychainStore {
         var attrs: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: MPConstants.bioKeyService,
-            kSecAttrAccount: MPConstants.bioKeyAccount,
+            kSecAttrAccount: MPConstants.bioKeyAccount(for: storageKey),
             kSecValueData: derivedKey,
             kSecAttrAccessControl: access,
         ]
@@ -125,23 +180,33 @@ enum KeychainStore {
         #endif
 
         let status = SecItemAdd(attrs as CFDictionary, nil)
-        if status == errSecMissingEntitlement {
-            throw KeychainError.entitlementMissing
-        }
-        guard status == errSecSuccess else {
-            throw KeychainError.unexpectedStatus(status)
-        }
+        if status == errSecMissingEntitlement { throw KeychainError.entitlementMissing }
+        guard status == errSecSuccess else { throw KeychainError.unexpectedStatus(status) }
+        MPConstants.sharedDefaults.set(true, forKey: MPConstants.bioFlagKey(for: storageKey))
     }
 
-    /// Check whether a biometric key exists without prompting the user.
-    static func hasBiometricKey() -> Bool {
-        guard MPConstants.sharedDefaults.bool(forKey: MPConstants.biometricUnlockKey) else { return false }
+    static func hasBiometricKey(forAccountKey storageKey: String) -> Bool {
+        let defaults = MPConstants.sharedDefaults
+        let enabled = defaults.bool(forKey: MPConstants.bioFlagKey(for: storageKey))
+        if enabled && bioEntryExists(account: MPConstants.bioKeyAccount(for: storageKey)) {
+            return true
+        }
+        // Legacy single-account biometric flag migration support.
+        if defaults.bool(forKey: MPConstants.biometricUnlockKeyLegacy),
+           loadAccounts().count == 1,
+           bioEntryExists(account: MPConstants.bioKeyAccountLegacy) {
+            return true
+        }
+        return false
+    }
+
+    private static func bioEntryExists(account: String) -> Bool {
         let ctx = LAContext()
         ctx.interactionNotAllowed = true
         var query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: MPConstants.bioKeyService,
-            kSecAttrAccount: MPConstants.bioKeyAccount,
+            kSecAttrAccount: account,
             kSecReturnAttributes: true,
             kSecMatchLimit: kSecMatchLimitOne,
             kSecUseAuthenticationContext: ctx,
@@ -153,17 +218,20 @@ enum KeychainStore {
         return status == errSecSuccess || status == errSecInteractionNotAllowed
     }
 
-    /// Prompt Face ID / Touch ID and return the 32-byte derived key.
-    static func loadBiometricKey(reason: String) async throws -> Data {
+    static func loadBiometricKey(forAccountKey storageKey: String, reason: String) async throws -> Data {
         let ctx = LAContext()
         ctx.localizedReason = reason
         let ok = try await ctx.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
         guard ok else { throw KeychainError.userCanceled }
 
+        let targetAccount = bioEntryExists(account: MPConstants.bioKeyAccount(for: storageKey))
+            ? MPConstants.bioKeyAccount(for: storageKey)
+            : MPConstants.bioKeyAccountLegacy
+
         var query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: MPConstants.bioKeyService,
-            kSecAttrAccount: MPConstants.bioKeyAccount,
+            kSecAttrAccount: targetAccount,
             kSecReturnData: true,
             kSecMatchLimit: kSecMatchLimitOne,
             kSecUseAuthenticationContext: ctx,
@@ -176,7 +244,7 @@ enum KeychainStore {
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecUserCanceled { throw KeychainError.userCanceled }
         if status == errSecItemNotFound {
-            MPConstants.sharedDefaults.set(false, forKey: MPConstants.biometricUnlockKey)
+            MPConstants.sharedDefaults.set(false, forKey: MPConstants.bioFlagKey(for: storageKey))
         }
         guard status == errSecSuccess, let data = result as? Data, data.count == 32 else {
             throw KeychainError.unexpectedStatus(status)
@@ -184,15 +252,22 @@ enum KeychainStore {
         return data
     }
 
-    static func deleteBiometricKey() {
-        var query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: MPConstants.bioKeyService,
-            kSecAttrAccount: MPConstants.bioKeyAccount,
-        ]
-        #if os(macOS)
-        query[kSecUseDataProtectionKeychain] = true
-        #endif
-        SecItemDelete(query as CFDictionary)
+    static func deleteBiometricKey(forAccountKey storageKey: String) {
+        for acct in [MPConstants.bioKeyAccount(for: storageKey), MPConstants.bioKeyAccountLegacy] {
+            var query: [CFString: Any] = [
+                kSecClass: kSecClassGenericPassword,
+                kSecAttrService: MPConstants.bioKeyService,
+                kSecAttrAccount: acct,
+            ]
+            #if os(macOS)
+            query[kSecUseDataProtectionKeychain] = true
+            #endif
+            if acct == MPConstants.bioKeyAccountLegacy && loadAccounts().count > 1 { continue }
+            SecItemDelete(query as CFDictionary)
+        }
+        MPConstants.sharedDefaults.set(false, forKey: MPConstants.bioFlagKey(for: storageKey))
+        if loadAccounts().count <= 1 {
+            MPConstants.sharedDefaults.set(false, forKey: MPConstants.biometricUnlockKeyLegacy)
+        }
     }
 }

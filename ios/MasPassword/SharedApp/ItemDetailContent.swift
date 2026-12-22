@@ -16,7 +16,7 @@ struct ItemDetailView: View {
 
     private var item: DecryptedItem? {
         _ = appState.revision
-        return appState.session?.item(withId: itemId)
+        return appState.findItem(id: itemId)
     }
 
     var body: some View {
@@ -32,10 +32,12 @@ struct ItemDetailView: View {
                                 .font(.title2.weight(.bold))
                             HStack(spacing: 6) {
                                 SmallBadge(text: L10n.typeName(d.type).uppercased())
-                                if let vaultName = appState.session?.vaultName(item.vaultId), !vaultName.isEmpty {
-                                    Text(vaultName)
+                                let vaultName = appState.vaultName(item.vaultId)
+                                if !vaultName.isEmpty {
+                                    Text(vaultName + (appState.hasMultipleAccounts ? " · \(item.accountEmail)" : ""))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
+                                        .lineLimit(1)
                                 }
                             }
                         }

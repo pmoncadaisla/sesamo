@@ -5,12 +5,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/**
- * Offline ciphertext-only vault cache stored in `filesDir/vault-cache.json`.
- * Mirrors `SharedCache.swift` on iOS/macOS: every vault name, item blob and
- * wrapped shared-vault key stays encrypted byte-for-byte as stored on the server.
- */
-class EncryptedVaultCache(context: Context) {
+/** Per-account offline ciphertext-only vault cache under `filesDir`. */
+class EncryptedVaultCache(private val context: Context) {
 
     data class CachedVault(
         val id: String,
@@ -34,10 +30,20 @@ class EncryptedVaultCache(context: Context) {
         val items: List<CachedItem>,
     )
 
-    private val file = File(context.filesDir, "vault-cache.json")
+    private fun fileFor(storageKey: String): File = File(context.filesDir, "vault-cache-$storageKey.json")
+    private fun legacyFile(): File = File(context.filesDir, "vault-cache.json")
 
     @Synchronized
-    fun load(): VaultCache? {
+    fun load(storageKey: String, expectedEmail: String? = null): VaultCache? {
+        readFile(fileFor(storageKey))?.let { return it }
+        val legacy = readFile(legacyFile()) ?: return null
+        if (!expectedEmail.isNullOrBlank() && !legacy.email.equals(expectedEmail, ignoreCase = true)) {
+            return null
+        }
+        return legacy
+    }
+
+    private fun readFile(file: File): VaultCache? {
         if (!file.exists()) return null
         return runCatching {
             val o = JSONObject(file.readText(Charsets.UTF_8))
@@ -80,7 +86,7 @@ class EncryptedVaultCache(context: Context) {
     }
 
     @Synchronized
-    fun save(cache: VaultCache) {
+    fun save(storageKey: String, cache: VaultCache) {
         val vaultsArr = JSONArray()
         for (v in cache.vaults) {
             vaultsArr.put(
@@ -107,16 +113,21 @@ class EncryptedVaultCache(context: Context) {
             .put("encryptedPrivateKey", cache.encryptedPrivateKey)
             .put("vaults", vaultsArr)
             .put("items", itemsArr)
-        val tmp = File(file.parentFile, "vault-cache.json.tmp")
+        val target = fileFor(storageKey)
+        val tmp = File(context.filesDir, "vault-cache-$storageKey.json.tmp")
         tmp.writeText(root.toString(), Charsets.UTF_8)
-        if (!tmp.renameTo(file)) {
-            file.writeText(root.toString(), Charsets.UTF_8)
+        if (!tmp.renameTo(target)) {
+            target.writeText(root.toString(), Charsets.UTF_8)
             tmp.delete()
+        }
+        val legacy = readFile(legacyFile())
+        if (legacy != null && legacy.email.equals(cache.email, ignoreCase = true)) {
+            legacyFile().delete()
         }
     }
 
     @Synchronized
-    fun clear() {
-        file.delete()
+    fun clear(storageKey: String) {
+        fileFor(storageKey).delete()
     }
 }

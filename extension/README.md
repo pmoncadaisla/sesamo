@@ -4,6 +4,7 @@ Extensión de navegador Manifest V3 con autocompletado integrado, passkeys (WebA
 
 ## Qué incluye
 
+- **Multicuenta simultánea**: varias cuentas (mismo servidor o distintos) vinculadas y desbloqueadas a la vez, selector en la cabecera del popup con vista «Todas las cuentas», gestión en Ajustes y autocompletado/badge/passkeys buscando en todas las cuentas abiertas (mostrando el email de la cuenta en el desplegable).
 - **Servidor por defecto**: `https://opensesamo.com` (configurable; migra automáticamente la URL antigua de Cloud Run).
 - **Autocompletado integrado sin tocar el DOM de la página**: todos los iconos, desplegables, banner de guardado y modales de passkey viven dentro de un **Shadow DOM cerrado** posicionado por coordenadas (`position: fixed`), sin envolver `<input>` en `<div>` (evita romper React/Vue/flex).
 - **Detección en usuario/email, contraseña, `new-password`, OTP y tarjeta**, incluyendo flujos en dos pasos (email primero, contraseña después), Shadow DOM abierto e `iframes` (`all_frames: true`). Navegación por teclado (`↑`/`↓`/`Enter`/`Esc`).

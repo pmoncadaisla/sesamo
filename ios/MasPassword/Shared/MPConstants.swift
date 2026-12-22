@@ -7,31 +7,26 @@ enum MPConstants {
     static let defaultServerUrl = "https://opensesamo.com"
     static let callbackScheme = "sesamo"
     static let callbackUrl = "sesamo://auth/callback"
-    static let appVersion = "0.18.1"
+    static let appVersion = "0.19.0"
 
-    /// App Group container shared by app + extension (encrypted cache lives here).
     static let appGroupId = "group.com.maspassword.shared"
-
-    /// Keychain service/account for the linked-account record (no key material).
     static let keychainService = "com.maspassword.account"
     static let keychainAccount = "linked-account"
-
-    /// Keychain entry for the OPTIONAL biometric-protected 32-byte derived key.
     static let bioKeyService = "com.maspassword.biometric-key"
-    static let bioKeyAccount = "derived-key"
+    static let bioKeyAccountLegacy = "derived-key"
 
-    /// UserDefaults keys.
-    static let biometricGateKey = "mp.biometricGateEnabled"
-    static let biometricUnlockKey = "mp.biometricUnlockEnabled"
+    static let biometricUnlockKeyLegacy = "mp.biometricUnlockEnabled"
+    static let selectedAccountKey = "mp.selectedAccountId"
     static let autoLockMinutesKey = "mp.autoLockMinutes"
     static let autoCopyTotpKey = "mp.autoCopyTotp"
     static let clipboardTtlKey = "mp.clipboardTtlSeconds"
 
-    /// On macOS, `FileManager.containerURL(forSecurityApplicationGroupIdentifier:)`
-    /// and `UserDefaults(suiteName:)` return paths inside `~/Library/Group Containers/`
-    /// even when an ad-hoc/unsigned app lacks the `application-groups` entitlement,
-    /// causing EPERM / TCC failures on write. Only touch the App Group when the
-    /// running binary is genuinely entitled for it.
+    static func bioKeyAccount(for storageKey: String) -> String { "derived-key-\(storageKey)" }
+    static func bioFlagKey(for storageKey: String) -> String { "mp.bioEnabled.\(storageKey)" }
+
+    /// On macOS, `containerURL(forSecurityApplicationGroupIdentifier:)` and
+    /// `UserDefaults(suiteName:)` return paths inside `~/Library/Group Containers/`
+    /// even when an ad-hoc/unsigned app lacks the `application-groups` entitlement.
     static let hasAppGroupEntitlement: Bool = {
         #if os(macOS)
         var code: SecCode?

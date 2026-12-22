@@ -28,15 +28,19 @@ struct SesamoMacApp: App {
                     Task { await appState.sync() }
                 }
                 .keyboardShortcut("r", modifiers: .command)
-                .disabled(appState.phase != .unlocked || appState.syncing)
+                .disabled(!appState.anyUnlocked || appState.syncing)
+
+                Button(L10n.s("Añadir cuenta…", "Add account…")) {
+                    appState.showAddAccountSheet = true
+                }
 
                 Divider()
 
-                Button(L10n.s("Bloquear Sésamo", "Lock Sésamo")) {
-                    appState.lock()
+                Button(L10n.s("Bloquear todo", "Lock all")) {
+                    appState.lockAll()
                 }
                 .keyboardShortcut("l", modifiers: .command)
-                .disabled(appState.phase != .unlocked)
+                .disabled(!appState.anyUnlocked)
             }
         }
 
@@ -55,7 +59,7 @@ struct SesamoMacApp: App {
             .environmentObject(appState)
             .tint(SesamoTheme.accent)
         } label: {
-            Image(systemName: appState.phase == .unlocked ? "lock.open.fill" : "lock.fill")
+            Image(systemName: appState.anyUnlocked ? "lock.open.fill" : "lock.fill")
                 .accessibilityLabel("Sésamo")
         }
         .menuBarExtraStyle(.window)
@@ -67,6 +71,7 @@ struct MacRootView: View {
     @Binding var triggerNewItem: Bool
 
     var body: some View {
+        let _ = appState.revision
         Group {
             switch appState.phase {
             case .unlinked:
@@ -76,6 +81,11 @@ struct MacRootView: View {
             case .unlocked:
                 MacMainView(triggerNewItem: $triggerNewItem)
             }
+        }
+        .sheet(isPresented: $appState.showAddAccountSheet) {
+            SignInSharedView(isModal: true)
+                .environmentObject(appState)
+                .tint(SesamoTheme.accent)
         }
         .overlay(alignment: .bottom) {
             ToastOverlay(message: appState.toastMessage)

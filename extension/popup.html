@@ -9,6 +9,13 @@
 
   <!-- Login screen -->
   <div id="screen-login" class="screen active">
+    <div id="login-back-bar" class="topbar" style="display:none">
+      <button class="btn-icon" id="btn-login-back" data-i18n-title="detail.back">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="m15 18-6-6 6-6"/></svg>
+      </button>
+      <h2 class="topbar-title" data-i18n="acct.add"></h2>
+      <span class="topbar-spacer"></span>
+    </div>
     <div class="login-hero">
       <div class="brand-mark">
         <svg viewBox="0 0 96 96" fill="currentColor" width="26" height="26" aria-hidden="true"><polygon points="8,2 42,14 42,82 8,94"/><polygon points="88,2 54,14 54,82 88,94"/></svg>
@@ -52,6 +59,9 @@
 
   <!-- Unlock screen -->
   <div id="screen-unlock" class="screen">
+    <header class="topbar" id="unlock-acct-bar" style="display:none">
+      <select id="unlock-acct-switch" class="acct-switch"></select>
+    </header>
     <div class="login-hero">
       <div class="brand-mark">
         <svg viewBox="0 0 96 96" fill="currentColor" width="26" height="26" aria-hidden="true"><polygon points="8,2 42,14 42,82 8,94"/><polygon points="88,2 54,14 54,82 88,94"/></svg>
@@ -73,9 +83,9 @@
   <!-- Main screen -->
   <div id="screen-main" class="screen">
     <header class="topbar">
-      <div class="brand">
+      <div class="brand" id="main-brand-wrap">
         <svg viewBox="0 0 96 96" fill="currentColor" width="16" height="16" aria-hidden="true"><polygon points="8,2 42,14 42,82 8,94"/><polygon points="88,2 54,14 54,82 88,94"/></svg>
-        <span>sésamo</span>
+        <select id="acct-switch" class="acct-switch"></select>
       </div>
       <div class="topbar-actions">
         <button class="btn-icon" id="btn-new-item" data-i18n-title="main.new">
@@ -292,10 +302,9 @@
       <span class="topbar-spacer"></span>
     </header>
     <div class="popup-body">
-      <div class="set-card">
-        <div class="set-email" id="set-email"></div>
-        <div class="set-srv" id="set-server"></div>
-      </div>
+      <div class="section-label" style="padding:0 0 6px" data-i18n="acct.connected"></div>
+      <div id="set-accounts-list"></div>
+      <button class="btn btn-secondary btn-block" id="btn-set-add-acct" data-i18n="acct.add" style="margin:6px 0 14px"></button>
       <div class="form-group">
         <label data-i18n="set.autoLock"></label>
         <select id="set-autolock">

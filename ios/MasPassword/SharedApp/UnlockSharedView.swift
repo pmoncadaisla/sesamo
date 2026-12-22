@@ -2,30 +2,56 @@ import SwiftUI
 import LocalAuthentication
 import MasPasswordCore
 
-/// Unlock screen shared between iOS and macOS (auto-triggers Face ID / Touch ID
-/// when enabled, with master-password fallback).
+/// Unlock screen shared between iOS and macOS (supports switching between
+/// linked accounts or jumping back to an already-unlocked account).
 struct UnlockSharedView: View {
     @EnvironmentObject private var appState: AppState
     @State private var masterPassword = ""
     @State private var working = false
     @State private var errorMessage: String?
-    @State private var triedAutoBio = false
+    @State private var lastAutoBioAccountId: String?
     @State private var confirmUnlink = false
 
+    private var targetAccount: LinkedAccount? { appState.account }
+
     var body: some View {
+        let _ = appState.revision
         VStack(spacing: 20) {
-            Spacer()
-            SesamoBadgeIcon(size: 64)
-            VStack(spacing: 4) {
-                Text("sésamo").font(.title.bold())
-                if let account = appState.account {
-                    Text(account.email).font(.subheadline.weight(.medium))
-                    Text(account.serverUrl).font(.caption).foregroundStyle(.secondary)
+            if appState.accounts.count >= 1 {
+                HStack {
+                    if appState.hasMultipleAccounts || appState.anyUnlocked {
+                        AccountSwitcherMenu()
+                            .frame(maxWidth: 280)
+                    } else {
+                        Spacer()
+                    }
+                    Spacer()
+                    Button {
+                        appState.showAddAccountSheet = true
+                    } label: {
+                        Label(L10n.s("Añadir cuenta", "Add account"), systemImage: "person.badge.plus")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
             }
 
+            Spacer()
+
+            if let acct = targetAccount {
+                AccountAvatarView(account: acct, size: 64, isUnlocked: false)
+                VStack(spacing: 4) {
+                    Text(acct.shortLabel).font(.title2.bold())
+                    Text(acct.email).font(.subheadline).foregroundStyle(.secondary)
+                    Text(acct.hostLabel).font(.caption).foregroundStyle(.tertiary)
+                }
+            } else {
+                SesamoBadgeIcon(size: 64)
+            }
+
             VStack(spacing: 12) {
-                if appState.hasBiometricKey {
+                if appState.hasBiometricKey(for: targetAccount) {
                     Button { Task { await unlockBio() } } label: {
                         Label(biometricLabel, systemImage: biometricIcon)
                             .frame(maxWidth: .infinity)
@@ -46,19 +72,20 @@ struct UnlockSharedView: View {
                     .submitLabel(.go)
                     .onSubmit { Task { await unlockPassword() } }
 
+                let hasBio = appState.hasBiometricKey(for: targetAccount)
                 Button { Task { await unlockPassword() } } label: {
                     if working {
                         ProgressView().frame(maxWidth: .infinity)
                     } else {
                         Text(L10n.s("Desbloquear", "Unlock"))
                             .frame(maxWidth: .infinity)
-                            .foregroundStyle(appState.hasBiometricKey ? Color.primary : SesamoTheme.onAccent)
+                            .foregroundStyle(hasBio ? Color.primary : SesamoTheme.onAccent)
                             .fontWeight(.semibold)
                     }
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .tint(appState.hasBiometricKey ? Color.secondary.opacity(0.22) : SesamoTheme.accent)
+                .tint(hasBio ? Color.secondary.opacity(0.22) : SesamoTheme.accent)
                 .disabled(masterPassword.isEmpty || working)
 
                 if let errorMessage {
@@ -72,7 +99,7 @@ struct UnlockSharedView: View {
 
             Spacer()
 
-            Button(L10n.s("Desvincular este dispositivo…", "Unlink this device…"), role: .destructive) {
+            Button(L10n.s("Desvincular esta cuenta…", "Unlink this account…"), role: .destructive) {
                 confirmUnlink = true
             }
             .font(.footnote)
@@ -81,49 +108,57 @@ struct UnlockSharedView: View {
             .padding(.bottom, 16)
         }
         .padding(24)
-        .onAppear {
-            if !triedAutoBio && appState.hasBiometricKey {
-                triedAutoBio = true
-                Task { await unlockBio() }
-            }
+        .onAppear { maybeAutoBio() }
+        .onChange(of: appState.selectedAccountId) { _ in
+            masterPassword = ""
+            errorMessage = nil
+            maybeAutoBio()
         }
         .confirmationDialog(
-            L10n.s("¿Desvincular este dispositivo?", "Unlink this device?"),
+            L10n.s("¿Desvincular \(targetAccount?.email ?? "")?", "Unlink \(targetAccount?.email ?? "")?"),
             isPresented: $confirmUnlink,
             titleVisibility: .visible
         ) {
             Button(L10n.s("Desvincular", "Unlink"), role: .destructive) {
-                Task { await appState.unlink() }
+                Task { await appState.unlink(account: targetAccount) }
             }
         }
     }
 
+    private func maybeAutoBio() {
+        guard let acct = targetAccount,
+              lastAutoBioAccountId != acct.id,
+              appState.hasBiometricKey(for: acct) else { return }
+        lastAutoBioAccountId = acct.id
+        Task { await unlockBio() }
+    }
+
     private func unlockBio() async {
-        guard !working else { return }
+        guard let acct = targetAccount, !working else { return }
         working = true
         defer { working = false }
         errorMessage = nil
         do {
-            try await appState.unlockWithBiometrics()
+            try await appState.unlockWithBiometrics(account: acct)
         } catch KeychainStore.KeychainError.userCanceled {
-            /* user cancelled, stay on password prompt */
         } catch let la as LAError where la.code == .userCancel || la.code == .systemCancel || la.code == .appCancel || la.code == .userFallback {
-            /* ignore */
         } catch {
             errorMessage = L10n.s("Usa tu contraseña maestra.", "Use your master password.")
         }
     }
 
     private func unlockPassword() async {
-        guard !masterPassword.isEmpty, !working else { return }
+        guard let acct = targetAccount, !masterPassword.isEmpty, !working else { return }
         working = true
         defer { working = false }
         errorMessage = nil
         do {
-            try await appState.unlock(masterPassword: masterPassword)
+            try await appState.unlock(account: acct, masterPassword: masterPassword)
             masterPassword = ""
         } catch VaultUnlocker.UnlockError.wrongMasterPassword {
             errorMessage = L10n.s("Contraseña maestra incorrecta.", "Wrong master password.")
+        } catch VaultUnlocker.UnlockError.noCache {
+            errorMessage = L10n.s("Sin caché local. Vuelve a vincular esta cuenta.", "No local cache. Please re-link this account.")
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? "\(error)"
         }

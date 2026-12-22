@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <menu xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item android:id="@+id/action_accounts" android:title="@string/acct_switch_btn" app:showAsAction="never" />
     <item android:id="@+id/action_refresh" android:title="@string/menu_refresh" app:showAsAction="never" />
     <item android:id="@+id/action_lock" android:title="@string/menu_lock" app:showAsAction="ifRoom" />
 </menu>

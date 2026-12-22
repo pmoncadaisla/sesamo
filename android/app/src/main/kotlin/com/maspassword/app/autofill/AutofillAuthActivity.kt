@@ -24,6 +24,7 @@ import com.maspassword.app.BiometricKeyStore
 import com.maspassword.app.R
 import com.maspassword.app.Session
 import com.maspassword.app.net.WrongPasswordException
+import com.maspassword.app.ui.AccountSwitcher
 import com.maspassword.app.ui.BiometricGate
 import com.maspassword.app.ui.ClipboardX
 import com.maspassword.app.ui.ItemAdapter
@@ -87,7 +88,9 @@ class AutofillAuthActivity : AppCompatActivity() {
         pickerBox = findViewById(R.id.aa_picker_box)
         progress = findViewById(R.id.aa_progress)
 
-        adapter = ItemAdapter { item -> finishWithItem(item) }
+        adapter = ItemAdapter { item -> finishWithItem(item) }.apply {
+            showAccountEmail = App.from(this@AutofillAuthActivity).store.hasMultipleAccounts
+        }
         findViewById<RecyclerView>(R.id.aa_list).apply {
             layoutManager = LinearLayoutManager(this@AutofillAuthActivity)
             adapter = this@AutofillAuthActivity.adapter
@@ -101,7 +104,7 @@ class AutofillAuthActivity : AppCompatActivity() {
             MODE_CONFIRM, MODE_CONFIRM_CARD -> {
                 isCardFlow = (mode == MODE_CONFIRM_CARD)
                 val item = app.session.findItem(intent.getStringExtra(EXTRA_ITEM_ID).orEmpty())
-                if (item == null || !app.session.isUnlocked) return cancel()
+                if (item == null || !app.session.anyUnlocked) return cancel()
                 confirmThenReturn(item)
             }
             MODE_UNLOCK -> {
@@ -109,7 +112,7 @@ class AutofillAuthActivity : AppCompatActivity() {
                 tryBiometricOrPassword()
             }
             MODE_PICK -> {
-                if (!app.session.isUnlocked) return tryBiometricOrPassword()
+                if (!app.session.anyUnlocked) return tryBiometricOrPassword()
                 loadThenShowPicker()
             }
             else -> cancel()
@@ -132,27 +135,27 @@ class AutofillAuthActivity : AppCompatActivity() {
         }
     }
 
+    private fun targetAccount() = App.from(this).store.activeAccount()
+
     private fun tryBiometricOrPassword() {
         val app = App.from(this)
-        val blob = app.store.biometricKeyBlob
+        val acct = targetAccount() ?: return cancel()
+        val blob = app.store.biometricKeyBlob(acct.storageKey)
         if (!blob.isNullOrEmpty() && BiometricGate.availableStrong(this)) {
-            val cipher = BiometricKeyStore.decryptCipher(blob)
+            val cipher = BiometricKeyStore.decryptCipher(acct.storageKey, blob)
             if (cipher != null) {
-                titleView.text = getString(R.string.autofill_unlock_title)
+                titleView.text = "${getString(R.string.autofill_unlock_title)} · ${acct.email}"
                 BiometricGate.authenticateCrypto(
                     this,
                     getString(R.string.autofill_unlock_title),
-                    app.store.email,
+                    acct.email,
                     getString(R.string.use_master_password),
                     cipher,
                     onSuccess = { authedCipher ->
                         val derived = BiometricKeyStore.unwrap(authedCipher, blob)
-                        if (derived == null) {
-                            showPasswordForm()
-                            return@authenticateCrypto
-                        }
+                        if (derived == null) { showPasswordForm(); return@authenticateCrypto }
                         progress.visibility = View.VISIBLE
-                        Bg.submit(work = { app.repo.unlockWithDerivedKey(derived) }) { res ->
+                        Bg.submit(work = { app.repo.unlockWithDerivedKey(acct, derived) }) { res ->
                             progress.visibility = View.GONE
                             res.fold(onSuccess = { showPicker() }, onFailure = { showPasswordForm() })
                         }
@@ -161,22 +164,32 @@ class AutofillAuthActivity : AppCompatActivity() {
                 )
                 return
             } else {
-                app.store.clearBiometric()
+                app.store.clearBiometric(acct.storageKey)
             }
         }
         showPasswordForm()
     }
 
     private fun showPasswordForm() {
-        titleView.text = getString(R.string.autofill_unlock_title)
+        val app = App.from(this)
+        val acct = targetAccount() ?: return cancel()
+        titleView.text = if (app.store.hasMultipleAccounts) "${getString(R.string.autofill_unlock_title)} · ${acct.email} ▾"
+        else getString(R.string.autofill_unlock_title)
+        if (app.store.hasMultipleAccounts) {
+            titleView.setOnClickListener {
+                AccountSwitcher.show(this) {
+                    if (app.session.anyUnlocked) showPicker() else tryBiometricOrPassword()
+                }
+            }
+        }
         passwordBox.visibility = View.VISIBLE
         pickerBox.visibility = View.GONE
         findViewById<Button>(R.id.aa_unlock_button).setOnClickListener {
             val password = passwordInput.text.toString()
             if (password.isEmpty()) return@setOnClickListener
-            val app = App.from(this)
+            val currentAcct = targetAccount() ?: return@setOnClickListener
             progress.visibility = View.VISIBLE
-            Bg.submit(work = { app.repo.unlock(password) }) { result ->
+            Bg.submit(work = { app.repo.unlock(currentAcct, password) }) { result ->
                 progress.visibility = View.GONE
                 result.fold(
                     onSuccess = {
@@ -194,12 +207,9 @@ class AutofillAuthActivity : AppCompatActivity() {
 
     private fun loadThenShowPicker() {
         val app = App.from(this)
-        if (app.session.snapshot != null) {
-            showPicker()
-            return
-        }
+        if (app.session.allUnlockedItems().isNotEmpty()) { showPicker(); return }
         progress.visibility = View.VISIBLE
-        Bg.submit(work = { app.repo.loadAll(forceRefresh = false) }) { result ->
+        Bg.submit(work = { app.repo.loadAllUnlocked(forceRefresh = false) }) { result ->
             progress.visibility = View.GONE
             result.fold(onSuccess = { showPicker() }, onFailure = { cancel() })
         }
@@ -214,10 +224,18 @@ class AutofillAuthActivity : AppCompatActivity() {
             adapter.submit(app.repo.cards())
             return
         }
-        titleView.text = if (webDomain != null) getString(R.string.autofill_pick_title_domain, webDomain)
+        val baseTitle = if (webDomain != null) getString(R.string.autofill_pick_title_domain, webDomain)
         else getString(R.string.autofill_pick_title)
+        titleView.text = if (app.store.hasMultipleAccounts) "$baseTitle ▾" else baseTitle
+        if (app.store.hasMultipleAccounts) {
+            titleView.setOnClickListener {
+                AccountSwitcher.show(this) {
+                    if (app.session.isSelectionUnlocked(app.store)) showPicker() else tryBiometricOrPassword()
+                }
+            }
+        }
         val matched = app.repo.matchesForDomain(webDomain)
-        val all = app.session.snapshot?.items.orEmpty().filter { it.data.isLogin }
+        val all = app.session.allUnlockedItems().filter { it.data.isLogin }
         adapter.submit(matched + (all - matched.toSet()))
     }
 

@@ -119,6 +119,13 @@ const STRINGS = {
     'set.logout': 'Desvincular y cerrar sesión',
     'totp.invalid': 'Secreto no válido',
     'untitled': 'Sin título',
+    'acct.all': 'Todas las cuentas ({n})',
+    'acct.add': '+ Añadir cuenta…',
+    'acct.connected': 'Cuentas conectadas',
+    'acct.use': 'Usar',
+    'acct.open': 'Desbloqueada',
+    'acct.locked': 'Bloqueada',
+    'acct.lockAll': 'Bloquear todas las cuentas',
   },
   en: {
     'login.sub': 'Zero knowledge: your data is encrypted on your device.',
@@ -230,6 +237,13 @@ const STRINGS = {
     'set.logout': 'Unlink and sign out',
     'totp.invalid': 'Invalid secret',
     'untitled': 'Untitled',
+    'acct.all': 'All accounts ({n})',
+    'acct.add': '+ Add account…',
+    'acct.connected': 'Connected accounts',
+    'acct.use': 'Switch',
+    'acct.open': 'Unlocked',
+    'acct.locked': 'Locked',
+    'acct.lockAll': 'Lock all accounts',
   },
 };
 
@@ -249,6 +263,7 @@ function applyI18n() {
 
 let allItems = [];
 let allVaults = [];
+let lastStatus = null;
 let currentTabUrl = '';
 let currentCategory = 'all';
 let currentVaultFilter = '';
@@ -280,29 +295,97 @@ function applySkin(theme) {
   document.documentElement.dataset.skin = theme === 'light' ? '' : 'orange';
 }
 
+// --- Account switcher ---
+const ADD_ACCT_VALUE = '__add__';
+
+function populateAccountSelect(selectEl, status) {
+  if (!selectEl || !status) return;
+  const accts = status.accounts || [];
+  const multiSrv = !!status.hasMultipleServers;
+  const openCount = accts.filter(a => a.unlocked).length;
+  const opts = [];
+  if (accts.length > 1 && openCount > 0) {
+    opts.push(`<option value="${esc(status.allAccountsId)}">${esc(t('acct.all', { n: openCount }))}</option>`);
+  }
+  for (const a of accts) {
+    const dot = a.unlocked ? '● ' : '🔒 ';
+    const label = multiSrv ? `${a.email} · ${a.host}` : a.email;
+    opts.push(`<option value="${esc(a.id)}">${dot}${esc(label)}</option>`);
+  }
+  opts.push(`<option value="${ADD_ACCT_VALUE}">${esc(t('acct.add'))}</option>`);
+  selectEl.innerHTML = opts.join('');
+  if (status.activeAccountId && [...selectEl.options].some(o => o.value === status.activeAccountId)) {
+    selectEl.value = status.activeAccountId;
+  } else if (accts.length) {
+    selectEl.value = accts[0].id;
+  }
+}
+
+async function onAccountSwitchChange(selectEl) {
+  const val = selectEl.value;
+  if (val === ADD_ACCT_VALUE) {
+    // Restore previous selection visually and open login/add-account screen.
+    if (lastStatus) populateAccountSelect(selectEl, lastStatus);
+    openAddAccount();
+    return;
+  }
+  await send({ type: 'switchAccount', accountId: val });
+  currentVaultFilter = '';
+  await routeFromStatus();
+}
+
+function openAddAccount() {
+  $('login-error').textContent = '';
+  $('setup-hint').style.display = 'none';
+  $('login-back-bar').style.display = (lastStatus?.accounts?.length > 0) ? '' : 'none';
+  showScreen('screen-login');
+  refreshMode();
+}
+
+$('acct-switch').addEventListener('change', () => onAccountSwitchChange($('acct-switch')));
+$('unlock-acct-switch').addEventListener('change', () => onAccountSwitchChange($('unlock-acct-switch')));
+$('btn-login-back').addEventListener('click', () => routeFromStatus());
+
+async function routeFromStatus() {
+  const status = await send({ type: 'getStatus' });
+  lastStatus = status;
+  if (status?.settings) currentSettings = status.settings;
+  if (status?.serverUrl) $('server-url').value = status.serverUrl;
+  applySkin(status?.theme);
+  populateAccountSelect($('acct-switch'), status);
+  populateAccountSelect($('unlock-acct-switch'), status);
+
+  if (status?.pendingEmail) {
+    $('unlock-acct-bar').style.display = (status.accounts?.length > 0) ? '' : 'none';
+    $('unlock-email').textContent = status.pendingEmail;
+    $('unlock-error').textContent = '';
+    $('unlock-password').value = '';
+    showScreen('screen-unlock');
+    $('unlock-password').focus();
+  } else if (status?.loggedIn) {
+    showScreen('screen-main');
+    $('search-input').focus();
+    await loadItems();
+  } else if (status?.linked) {
+    $('unlock-acct-bar').style.display = (status.accounts?.length > 0) ? '' : 'none';
+    $('unlock-email').textContent = status.email || '';
+    $('unlock-error').textContent = '';
+    $('unlock-password').value = '';
+    showScreen('screen-unlock');
+    $('unlock-password').focus();
+  } else {
+    $('login-back-bar').style.display = 'none';
+    showScreen('screen-login');
+    await refreshMode();
+  }
+}
+
 // --- Init ---
 async function init() {
   applyI18n();
   $('version').textContent = 'v' + chrome.runtime.getManifest().version;
-  const status = await send({ type: 'getStatus' });
-  if (status?.settings) currentSettings = status.settings;
-  if (status?.serverUrl) $('server-url').value = status.serverUrl;
-  applySkin(status?.theme);
-
-  if (status?.loggedIn) {
-    showScreen('screen-main');
-    $('search-input').focus();
-    await loadItems();
-    refreshMode();
-  } else if (status?.linked || status?.pendingEmail) {
-    $('unlock-email').textContent = status.email || status.pendingEmail || '';
-    showScreen('screen-unlock');
-    $('unlock-password').focus();
-    refreshMode();
-  } else {
-    showScreen('screen-login');
-    await refreshMode();
-  }
+  await routeFromStatus();
+  refreshMode();
 }
 
 async function refreshMode(force = false) {
@@ -338,6 +421,9 @@ async function ssoLogin(provider) {
   if (!res || res.cancelled) return;
   if (res.error) { $('login-error').textContent = t('login.ssoFailed', { name: provider.name }); return; }
   if (res.needsSetup) { $('setup-hint').style.display = ''; return; }
+  lastStatus = await send({ type: 'getStatus' });
+  $('unlock-acct-bar').style.display = (lastStatus?.accounts?.length > 0) ? '' : 'none';
+  if (lastStatus) populateAccountSelect($('unlock-acct-switch'), lastStatus);
   $('unlock-email').textContent = res.email;
   $('unlock-error').textContent = '';
   $('unlock-password').value = '';
@@ -353,12 +439,11 @@ async function doUnlock() {
   btn.innerHTML = '<div class="spinner"></div>';
   $('unlock-error').textContent = '';
   try {
-    const res = await send({ type: 'unlock', password: pw });
+    const targetId = lastStatus?.pendingEmail ? undefined : (lastStatus?.activeAccountId !== lastStatus?.allAccountsId ? lastStatus?.activeAccountId : undefined);
+    const res = await send({ type: 'unlock', password: pw, accountId: targetId });
     if (res?.ok) {
       $('unlock-password').value = '';
-      showScreen('screen-main');
-      $('search-input').focus();
-      await loadItems();
+      await routeFromStatus();
     } else {
       $('unlock-error').textContent = res?.wrongPassword ? t('unlock.wrong') : (res?.error || t('login.errLogin'));
     }
@@ -371,9 +456,14 @@ async function doUnlock() {
 $('btn-unlock').addEventListener('click', doUnlock);
 $('unlock-password').addEventListener('keydown', e => { if (e.key === 'Enter') doUnlock(); });
 $('btn-unlock-back').addEventListener('click', async () => {
-  await send({ type: 'logout' });
-  showScreen('screen-login');
-  refreshMode();
+  if (lastStatus?.pendingEmail) {
+    await send({ type: 'cancelPendingSSO' });
+  } else if (lastStatus?.activeAccountId && lastStatus.activeAccountId !== lastStatus.allAccountsId) {
+    await send({ type: 'logout', accountId: lastStatus.activeAccountId });
+  } else {
+    await send({ type: 'logout' });
+  }
+  await routeFromStatus();
 });
 $('btn-open-web').addEventListener('click', () => send({ type: 'openWeb', path: '/app' }));
 $('btn-open-vault').addEventListener('click', () => send({ type: 'openWeb', path: '/app' }));
@@ -401,8 +491,7 @@ $('btn-login').addEventListener('click', async () => {
     const res = await send({ type: 'login', email, password: pw });
     if (res?.error) throw new Error(res.error);
     $('login-password').value = '';
-    showScreen('screen-main');
-    await loadItems();
+    await routeFromStatus();
   } catch (e) {
     $('login-error').textContent = e.message || t('login.errLogin');
   } finally {
@@ -424,8 +513,7 @@ $('btn-link-code').addEventListener('click', async () => {
     if (res?.ok) {
       $('link-code').value = '';
       $('link-password').value = '';
-      showScreen('screen-main');
-      await loadItems();
+      await routeFromStatus();
     } else if (res?.wrongPassword) {
       $('login-error').textContent = t('unlock.wrong');
     } else if (res?.needsSetup) {
@@ -439,34 +527,61 @@ $('btn-link-code').addEventListener('click', async () => {
 // --- Lock & Settings ---
 $('btn-lock').addEventListener('click', async () => {
   await send({ type: 'lock' });
-  const status = await send({ type: 'getStatus' });
-  if (status?.linked) {
-    $('unlock-email').textContent = status.email || '';
-    showScreen('screen-unlock');
-    $('unlock-password').focus();
-  } else {
-    showScreen('screen-login');
-  }
+  await routeFromStatus();
 });
 
-$('btn-settings').addEventListener('click', async () => {
+function renderSettingsAccounts(status) {
+  const list = $('set-accounts-list');
+  const accts = status?.accounts || [];
+  list.innerHTML = accts.map(a => `
+    <div class="acct-row">
+      <span class="acct-dot ${a.unlocked ? 'open' : ''}"></span>
+      <div class="acct-row-info">
+        <div class="acct-row-email">${esc(a.email)}</div>
+        <div class="acct-row-sub">${esc(a.host)} · ${esc(t(a.unlocked ? 'acct.open' : 'acct.locked'))}</div>
+      </div>
+      ${a.id !== status.activeAccountId ? `<button class="detail-copy-btn" data-use="${esc(a.id)}">${esc(t('acct.use'))}</button>` : ''}
+      ${a.unlocked && accts.filter(x => x.unlocked).length > 1 ? `<button class="detail-copy-btn" data-lock="${esc(a.id)}">${esc(t('main.lock'))}</button>` : ''}
+      <button class="detail-copy-btn" data-rm="${esc(a.id)}">${esc(t('actions.remove'))}</button>
+    </div>
+  `).join('');
+  list.querySelectorAll('[data-use]').forEach(b => b.addEventListener('click', async () => {
+    await send({ type: 'switchAccount', accountId: b.dataset.use });
+    await routeFromStatus();
+  }));
+  list.querySelectorAll('[data-lock]').forEach(b => b.addEventListener('click', async () => {
+    await send({ type: 'lock', accountId: b.dataset.lock });
+    await openSettings();
+  }));
+  list.querySelectorAll('[data-rm]').forEach(b => b.addEventListener('click', async () => {
+    await send({ type: 'logout', accountId: b.dataset.rm });
+    const next = await send({ type: 'getStatus' });
+    if (!next?.accounts?.length) await routeFromStatus();
+    else await openSettings();
+  }));
+}
+
+async function openSettings() {
   const status = await send({ type: 'getStatus' });
+  lastStatus = status;
   currentSettings = status?.settings || currentSettings;
-  $('set-email').textContent = status?.email || '';
-  $('set-server').textContent = status?.serverUrl || '';
+  renderSettingsAccounts(status);
   $('set-autolock').value = String(currentSettings.autoLockMinutes ?? 15);
   $('set-clipclear').value = String(currentSettings.clipboardClearSeconds ?? 30);
   $('set-inline').checked = currentSettings.inlineAutofill !== false;
   $('set-autototp').checked = currentSettings.autoCopyTotp !== false;
   renderNeverSaveList();
   showScreen('screen-settings');
-});
-$('btn-set-back').addEventListener('click', () => showScreen('screen-main'));
+}
+
+$('btn-settings').addEventListener('click', openSettings);
+$('btn-set-add-acct').addEventListener('click', openAddAccount);
+$('btn-set-back').addEventListener('click', () => routeFromStatus());
 $('btn-set-web').addEventListener('click', () => send({ type: 'openWeb', path: '/app' }));
 $('btn-logout').addEventListener('click', async () => {
-  await send({ type: 'logout' });
-  showScreen('screen-login');
-  refreshMode();
+  const target = lastStatus?.activeAccountId !== lastStatus?.allAccountsId ? lastStatus?.activeAccountId : undefined;
+  await send({ type: 'logout', accountId: target });
+  await routeFromStatus();
 });
 
 async function patchSetting(patch) {
@@ -604,7 +719,7 @@ function renderItems() {
       if (!it) return;
       if (btn.dataset.copyKind === 'pw') {
         copySecret(it.data.password, true);
-        send({ type: 'audit', action: 'item.secret_copied', extra: { vault_id: it.vaultId, item_id: it.itemId, field: 'password' } });
+        send({ type: 'audit', accountId: it.accountId, action: 'item.secret_copied', extra: { vault_id: it.vaultId, item_id: it.itemId, field: 'password' } });
       } else {
         copySecret(it.data.username, false);
       }
@@ -622,6 +737,8 @@ function rowHtml(it, isSite) {
     : (typeGlyph ? `<div class="item-icon emoji">${typeGlyph}</div>` : `<div class="item-icon">${esc((d.title || '?')[0].toUpperCase())}</div>`);
   const hasTotp = !!extractTotpConfig(d);
   const canFill = tp === 'login' || tp === 'card';
+  const showAcct = lastStatus?.activeAccountId === lastStatus?.allAccountsId && it.accountEmail;
+  const sub = [itemSubtitle(d), showAcct ? it.accountEmail : ''].filter(Boolean).join(' · ');
   return `
     <div class="item-row" data-id="${esc(it.itemId)}">
       ${avatar}
@@ -631,7 +748,7 @@ function rowHtml(it, isSite) {
           <span class="t">${esc(d.title || t('untitled'))}</span>
           ${hasTotp ? '<span class="badge-2fa">2FA</span>' : ''}
         </div>
-        <div class="item-user">${esc(itemSubtitle(d))}</div>
+        <div class="item-user">${esc(sub)}</div>
       </div>
       <div class="item-actions">
         ${tp === 'login' && d.username ? `<button class="item-quick-btn" data-id="${esc(it.itemId)}" data-copy-kind="user" title="${esc(t('main.copyUser'))}">@</button>` : ''}
@@ -647,7 +764,7 @@ async function fillItem(it) {
   if (tp === 'card') {
     await send({ type: 'fillCard', card: it.data });
   } else {
-    await send({ type: 'fillCredentials', itemId: it.itemId, username: it.data.username || '', password: it.data.password || '' });
+    await send({ type: 'fillCredentials', itemId: it.itemId, accountId: it.accountId, username: it.data.username || '', password: it.data.password || '' });
   }
   window.close();
 }
@@ -667,8 +784,10 @@ function showDetail(it) {
 
   const meta = document.createElement('div');
   meta.className = 'detail-meta';
+  const showAcct = (lastStatus?.accounts?.length || 0) > 1 && it.accountEmail;
   meta.innerHTML = `<span class="meta-pill">${esc(t('cat.' + tp))}</span>` +
-    (it.vaultName ? `<span class="meta-pill">${esc(it.vaultName)}</span>` : '');
+    (it.vaultName ? `<span class="meta-pill">${esc(it.vaultName)}</span>` : '') +
+    (showAcct ? `<span class="meta-pill">${esc(it.accountEmail)}</span>` : '');
   body.appendChild(meta);
 
   if (tp === 'card') {
@@ -732,7 +851,7 @@ $('btn-detail-back').addEventListener('click', () => showScreen('screen-main'));
 $('btn-detail-fav').addEventListener('click', async () => {
   if (!currentItem) return;
   const next = !currentItem.data.favorite;
-  const r = await send({ type: 'updateItem', itemId: currentItem.itemId, data: { favorite: next } });
+  const r = await send({ type: 'updateItem', itemId: currentItem.itemId, accountId: currentItem.accountId, data: { favorite: next } });
   if (r?.ok) {
     currentItem = r.item;
     await loadItems();
@@ -743,7 +862,7 @@ $('btn-detail-edit').addEventListener('click', () => { if (currentItem) openEdit
 $('btn-detail-del').addEventListener('click', async () => {
   if (!currentItem) return;
   if (!confirm(t('detail.confirmDel', { title: currentItem.data.title || t('untitled') }))) return;
-  const r = await send({ type: 'deleteItem', itemId: currentItem.itemId });
+  const r = await send({ type: 'deleteItem', itemId: currentItem.itemId, accountId: currentItem.accountId });
   if (r?.ok) {
     currentItem = null;
     await loadItems();
@@ -791,14 +910,14 @@ function secretRow(label, value, fieldName, it, showStrength = false) {
     revealed = !revealed;
     v.textContent = revealed ? value : '••••••••••';
     rev.textContent = revealed ? t('actions.hide') : t('actions.show');
-    if (revealed) send({ type: 'audit', action: 'item.secret_viewed', extra: { vault_id: it.vaultId, item_id: it.itemId, field: fieldName } });
+    if (revealed) send({ type: 'audit', accountId: it.accountId, action: 'item.secret_viewed', extra: { vault_id: it.vaultId, item_id: it.itemId, field: fieldName } });
   });
   const cp = document.createElement('button');
   cp.className = 'detail-copy-btn';
   cp.textContent = t('actions.copy');
   cp.addEventListener('click', () => {
     copySecret(value, true);
-    send({ type: 'audit', action: 'item.secret_copied', extra: { vault_id: it.vaultId, item_id: it.itemId, field: fieldName } });
+    send({ type: 'audit', accountId: it.accountId, action: 'item.secret_copied', extra: { vault_id: it.vaultId, item_id: it.itemId, field: fieldName } });
   });
   wrap.append(rev, cp);
   if (showStrength) {
@@ -873,7 +992,8 @@ function openEditor(it) {
   $('edit-error').textContent = '';
 
   const vsel = $('edit-vault');
-  vsel.innerHTML = allVaults.map(v => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join('');
+  const multiAcct = (lastStatus?.accounts?.length || 0) > 1;
+  vsel.innerHTML = allVaults.map(v => `<option value="${esc(v.id)}">${esc(v.name)}${multiAcct && v.accountEmail ? ' · ' + esc(v.accountEmail) : ''}</option>`).join('');
   vsel.value = it?.vaultId || (allVaults.find(v => !v.team_id) || allVaults[0])?.id || '';
   vsel.disabled = !!it;
 
@@ -944,7 +1064,7 @@ $('btn-edit-save').addEventListener('click', async () => {
   btn.disabled = true;
   try {
     const r = editingItem
-      ? await send({ type: 'updateItem', itemId: editingItem.itemId, data })
+      ? await send({ type: 'updateItem', itemId: editingItem.itemId, accountId: editingItem.accountId, data })
       : await send({ type: 'createItem', vaultId: $('edit-vault').value, data });
     if (r?.error) { $('edit-error').textContent = r.error; return; }
     await loadItems();

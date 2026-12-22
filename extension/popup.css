@@ -131,8 +131,26 @@ html, body {
 }
 .topbar-title { flex: 1; font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topbar-spacer { width: 28px; }
-.brand { display: flex; align-items: center; gap: 7px; font-weight: 800; font-size: 15px; flex: 1; letter-spacing: -0.02em; }
-.brand svg { color: var(--accent); }
+.brand { display: flex; align-items: center; gap: 7px; font-weight: 800; font-size: 15px; flex: 1; min-width: 0; letter-spacing: -0.02em; }
+.brand svg { color: var(--accent); flex-shrink: 0; }
+.acct-switch {
+  flex: 1; min-width: 0; width: auto;
+  height: 28px; padding: 0 6px;
+  font-size: 12px; font-weight: 700;
+  border: 1px solid var(--border); border-radius: var(--r-xs);
+  background: var(--surface-2); color: var(--text);
+  cursor: pointer; text-overflow: ellipsis;
+}
+.acct-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px; margin-bottom: 6px;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-sm);
+}
+.acct-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--text4); }
+.acct-dot.open { background: #228722; }
+.acct-row-info { flex: 1; min-width: 0; }
+.acct-row-email { font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.acct-row-sub { font-size: 10.5px; color: var(--text3); }
 .topbar-actions { display: flex; align-items: center; gap: 2px; }
 
 .btn-icon {

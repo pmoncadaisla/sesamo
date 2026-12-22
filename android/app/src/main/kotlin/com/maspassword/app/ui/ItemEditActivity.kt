@@ -59,7 +59,7 @@ class ItemEditActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = App.from(this)
-        if (!app.session.isUnlocked) { finish(); return }
+        if (!app.session.anyUnlocked) { finish(); return }
 
         setContentView(R.layout.activity_item_edit)
         val toolbar = findViewById<Toolbar>(R.id.edit_toolbar)
@@ -106,8 +106,13 @@ class ItemEditActivity : AppCompatActivity() {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
         }
 
-        vaults = app.session.snapshot?.vaults.orEmpty()
-        vaultSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, vaults.map { it.name })
+        vaults = app.session.visibleVaults(app.store)
+        val multiAcct = app.store.hasMultipleAccounts
+        vaultSpinner.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            vaults.map { v -> if (multiAcct) "${v.name} · ${v.accountEmail}" else v.name },
+        )
 
         existing = intent.getStringExtra(EXTRA_ITEM_ID)?.let { app.session.findItem(it) }
         val cur = existing

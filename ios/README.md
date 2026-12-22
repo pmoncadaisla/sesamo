@@ -4,6 +4,7 @@ Cliente nativo en SwiftUI (iOS 16+) para iPhone e iPad, con extensión **AutoFil
 
 ## Qué incluye
 
+- **Multicuenta simultánea**: varias cuentas (mismo servidor o servidores distintos) conectadas y desbloqueadas a la vez, selector rápido en Inicio/Bóvedas/Desbloqueo, vista «Todas las cuentas», gestión en Ajustes y soporte multicuenta en la extensión AutoFill.
 - **Navegación en 5 pestañas**: Inicio (búsqueda global, filtros por categoría y acciones rápidas), Bóvedas (personales y compartidas, creación de bóveda), Generador (contraseñas y frases clave), Seguridad (auditoría local de débiles, repetidas y sin 2FA) y Ajustes.
 - **CRUD completo** para los 4 tipos de elemento (`login`, `card`, `note`, `identity`), campos personalizados, etiquetas, favoritos y TOTP en vivo (`Base32` y `otpauth://`). Preserva campos desconocidos y passkeys embebidos al editar.
 - **Inicio de sesión**: SSO nativo (`ASWebAuthenticationSession` → `sesamo://auth/callback`, cuando el servidor anuncia `native_sso: true`), escáner QR (`AVFoundation`) o pegado de código/token `mpd_...`. Servidor por defecto: `https://opensesamo.com`.

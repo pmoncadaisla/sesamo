@@ -63,6 +63,43 @@ struct SesamoBadgeIcon: View {
     }
 }
 
+/// Deterministic colored avatar for a linked account with an optional lock/open dot.
+struct AccountAvatarView: View {
+    let account: LinkedAccount
+    var size: CGFloat = 28
+    var isUnlocked: Bool? = nil
+
+    private static let palette: [(bg: Color, fg: Color)] = [
+        (Color(red: 0xF1/255, green: 0x6E/255, blue: 0x00/255), .black),
+        (Color(red: 0x0D/255, green: 0x93/255, blue: 0x73/255), .white),
+        (Color(red: 0x25/255, green: 0x63/255, blue: 0xEB/255), .white),
+        (Color(red: 0x7C/255, green: 0x3A/255, blue: 0xED/255), .white),
+        (Color(red: 0xDB/255, green: 0x27/255, blue: 0x77/255), .white),
+        (Color(red: 0x08/255, green: 0x91/255, blue: 0xB2/255), .white),
+    ]
+
+    var body: some View {
+        let colors = Self.palette[account.colorIndex % Self.palette.count]
+        ZStack(alignment: .bottomTrailing) {
+            Circle()
+                .fill(colors.bg)
+                .overlay(
+                    Text(account.initials)
+                        .font(.system(size: size * 0.4, weight: .bold))
+                        .foregroundStyle(colors.fg)
+                )
+                .frame(width: size, height: size)
+            if let isUnlocked {
+                Circle()
+                    .fill(isUnlocked ? SesamoTheme.ok : Color.secondary)
+                    .overlay(Circle().stroke(Color.white, lineWidth: max(1, size * 0.06)))
+                    .frame(width: max(7, size * 0.3), height: max(7, size * 0.3))
+                    .offset(x: 1, y: 1)
+            }
+        }
+    }
+}
+
 struct ItemAvatarView: View {
     let data: ItemData
     var size: CGFloat = 34
