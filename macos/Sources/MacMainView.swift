@@ -10,8 +10,7 @@ struct MacMainView: View {
     @State private var selectedItemId: String?
     @State private var searchQuery = ""
     @State private var showNewItem = false
-    @State private var showNewVault = false
-    @State private var newVaultName = ""
+    @State private var newSpace: NewSpace?
     @State private var vaultToDelete: UnlockedVault?
 
     private var activeFilter: SidebarFilter { sidebarSelection ?? .all }
@@ -69,19 +68,9 @@ struct MacMainView: View {
             }
             .environmentObject(appState)
         }
-        .alert(L10n.s("Nueva bóveda personal", "New personal vault"), isPresented: $showNewVault) {
-            TextField(L10n.s("Nombre", "Name"), text: $newVaultName)
-            Button(L10n.s("Cancelar", "Cancel"), role: .cancel) { newVaultName = "" }
-            Button(L10n.s("Crear", "Create")) {
-                let name = newVaultName.trimmingCharacters(in: .whitespaces)
-                newVaultName = ""
-                guard !name.isEmpty else { return }
-                Task {
-                    if let v = try? await appState.createVault(name: name) {
-                        sidebarSelection = .vault(v.id)
-                    }
-                }
-            }
+        .sheet(item: $newSpace) { kind in
+            NewSpaceSheet(kind: kind) { sidebarSelection = $0 }
+                .environmentObject(appState)
         }
         .confirmationDialog(
             L10n.s("¿Eliminar la bóveda «\(vaultToDelete?.name ?? "")»?", "Delete vault “\(vaultToDelete?.name ?? "")”?"),
@@ -92,12 +81,16 @@ struct MacMainView: View {
                 guard let v = vaultToDelete else { return }
                 vaultToDelete = nil
                 Task {
-                    try? await appState.deleteVault(v)
+                    do { try await appState.deleteVault(v) } catch {
+                        appState.showToast((error as? LocalizedError)?.errorDescription ?? "\(error)", seconds: 5)
+                    }
                     if sidebarSelection == .vault(v.id) { sidebarSelection = .all }
                 }
             }
         } message: {
-            Text(L10n.s("Se eliminarán todos los elementos que contiene.", "All items inside will be permanently deleted."))
+            Text(vaultToDelete?.isShared == true
+                ? L10n.s("Se eliminarán todos sus elementos para todo el equipo.", "All its items will be permanently deleted for the whole team.")
+                : L10n.s("Se eliminarán todos los elementos que contiene.", "All items inside will be permanently deleted."))
         }
     }
 
@@ -136,49 +129,66 @@ struct MacMainView: View {
                 }
                 .tag(SidebarFilter.audit)
             }
-            Section {
-                ForEach(vaults) { vault in
-                    let baseName = vault.name.isEmpty ? L10n.s("Bóveda", "Vault") : vault.name
-                    let label = appState.isShowingAllAccounts ? "\(baseName) · \(vault.accountEmail)" : baseName
-                    sidebarRow(
-                        label,
-                        icon: vault.isShared ? "person.2.fill" : "lock.fill",
-                        count: appState.items(inVault: vault.id).count,
-                        tag: .vault(vault.id)
-                    )
-                    .contextMenu {
-                        if !vault.isShared {
-                            Button(L10n.s("Eliminar bóveda…", "Delete vault…"), role: .destructive) {
-                                vaultToDelete = vault
-                            }
-                        }
-                    }
+            Section(L10n.s("Bóvedas", "Vaults")) {
+                ForEach(vaults.filter { !$0.isShared }) { vaultRow($0) }
+                addRow(L10n.s("Nueva bóveda", "New vault")) { newSpace = .vault(teamId: nil) }
+            }
+            if vaults.contains(where: \.isShared) {
+                Section(L10n.s("Bóvedas compartidas", "Shared vaults")) {
+                    ForEach(vaults.filter(\.isShared)) { vaultRow($0) }
                 }
-                Button { showNewVault = true } label: {
-                    Label(L10n.s("Nueva bóveda", "New vault"), systemImage: "plus.circle")
-                        .foregroundStyle(.secondary)
+            }
+            Section(L10n.s("Equipos", "Teams")) {
+                ForEach(appState.visibleTeams) { info in
+                    sidebarRow(appState.isShowingAllAccounts ? "\(info.team.name) · \(info.accountEmail)" : info.team.name,
+                               icon: "person.3.fill", count: info.members.count, tag: .team(info.id))
                 }
-                .buttonStyle(.plain)
-            } header: {
-                Text(L10n.s("Bóvedas", "Vaults"))
+                addRow(L10n.s("Nuevo equipo", "New team")) { newSpace = .team }
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            AccountSwitcherMenu()
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(.bar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
+                AccountSwitcherMenu(popoverEdge: .top).padding(6)
+            }
+            .background(.bar)
         }
         .onChange(of: appState.selectedAccountId) { _ in
             if case .vault(let vid) = activeFilter,
                !appState.visibleVaults.contains(where: { $0.id == vid }) {
                 sidebarSelection = .all
             }
+            if case .team(let id) = activeFilter, appState.team(id: id) == nil { sidebarSelection = .all }
             if let sid = selectedItemId, !appState.visibleItems.contains(where: { $0.id == sid }) {
                 selectedItemId = nil
             }
         }
+    }
+
+    private func vaultRow(_ vault: UnlockedVault) -> some View {
+        let baseName = vault.name.isEmpty ? L10n.s("Bóveda", "Vault") : vault.name
+        return sidebarRow(
+            appState.isShowingAllAccounts ? "\(baseName) · \(vault.accountEmail)" : baseName,
+            icon: vault.isShared ? "person.2.fill" : "lock.fill",
+            count: appState.items(inVault: vault.id).count,
+            tag: .vault(vault.id)
+        )
+        .contextMenu {
+            if let info = appState.team(id: vault.teamId) {
+                Button(L10n.s("Ver quién tiene acceso", "See who has access")) { sidebarSelection = .team(info.id) }
+            }
+            if appState.canDelete(vault) {
+                Button(L10n.s("Eliminar bóveda…", "Delete vault…"), role: .destructive) { vaultToDelete = vault }
+            }
+        }
+    }
+
+    private func addRow(_ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: "plus.circle").foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
     }
 
     private func countType(_ t: String) -> Int {
@@ -205,9 +215,17 @@ struct MacMainView: View {
             GeneratorView()
         case .audit:
             SecurityAuditView { id in selectedItemId = id }
+        case .team(let id):
+            if let info = appState.team(id: id) {
+                TeamVaultsColumn(info: info, onOpen: { sidebarSelection = .vault($0) }, onNewVault: { newSpace = .vault(teamId: id) })
+            }
         default:
             let items = appState.filteredItems(filter: activeFilter, query: searchQuery)
             VStack(spacing: 0) {
+                if case .vault(let id) = activeFilter,
+                   let info = appState.team(id: appState.visibleVaults.first(where: { $0.id == id })?.teamId) {
+                    SharedVaultBar(info: info) { sidebarSelection = .team(info.id) }
+                }
                 if let err = appState.lastSyncError {
                     HStack {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
@@ -259,6 +277,7 @@ struct MacMainView: View {
         case .vault(let id):
             let n = appState.vaultName(id)
             return n.isEmpty ? L10n.s("Bóveda", "Vault") : n
+        case .team(let id): return appState.team(id: id)?.team.name ?? ""
         case .generator: return L10n.s("Generador", "Generator")
         case .audit: return L10n.s("Seguridad", "Security")
         }
@@ -284,6 +303,7 @@ struct MacMainView: View {
             }
         }
         Divider()
+        ItemTransferMenu(item: item)
         Button(item.data.favorite ? L10n.s("Quitar de favoritos", "Remove favorite") : L10n.s("Añadir a favoritos", "Add to favorites")) {
             Task { await appState.toggleFavorite(item) }
         }
@@ -291,7 +311,9 @@ struct MacMainView: View {
 
     @ViewBuilder
     private var detailColumn: some View {
-        if let id = selectedItemId {
+        if case .team(let id) = activeFilter, let info = appState.team(id: id) {
+            TeamMembersView(info: info)
+        } else if let id = selectedItemId {
             ItemDetailView(itemId: id) { selectedItemId = nil }
         } else {
             EmptyStateView(

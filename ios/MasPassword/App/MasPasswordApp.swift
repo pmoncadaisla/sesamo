@@ -48,6 +48,8 @@ struct RootView: View {
                 .environmentObject(appState)
                 .tint(SesamoTheme.accent)
         }
+        .signOutConfirmation($appState.accountToSignOut)
+        .itemTransferConfirmation($appState.pendingTransfer)
         .overlay(alignment: .bottom) {
             ToastOverlay(message: appState.toastMessage)
         }

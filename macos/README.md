@@ -4,7 +4,8 @@ App nativa de escritorio en SwiftUI para macOS 13+ (universal `arm64` + `x86_64`
 
 ## Qué incluye
 
-- **Multicuenta simultánea**: varias cuentas (en el mismo servidor o en servidores distintos) conectadas y desbloqueadas a la vez en RAM, con selector rápido arriba de la barra lateral, en la barra de menús y en la pantalla de desbloqueo, vista «Todas las cuentas» y migración automática desde cuenta única.
+- **Multicuenta simultánea**: varias cuentas (en el mismo servidor o en servidores distintos) conectadas y desbloqueadas a la vez en RAM, con selector abajo a la izquierda, en la barra de menús y en la pantalla de desbloqueo, vista «Todas las cuentas» y migración automática desde cuenta única. Se cierra la sesión de una cuenta desde el selector, el menú Cuenta, Ajustes o la pantalla de desbloqueo: borra sus claves y su caché del Mac y revoca el dispositivo en el servidor.
+- **Bóvedas compartidas y equipos**: crear equipos y bóvedas compartidas, añadir o quitar personas, cambiar su rol, y mover o copiar elementos entre bóvedas.
 - **Interfaz nativa de 3 columnas** (`NavigationSplitView`): categorías (todos, favoritos, inicios de sesión, tarjetas, notas seguras, identidades, passkeys), herramientas y bóvedas personales/compartidas.
 - **Acceso rápido en la barra de menús** (`MenuBarExtra`): desbloqueo, búsqueda, copia rápida de usuario/contraseña/2FA y generador con un clic.
 - **CRUD completo** compatible byte a byte con `web/app.js` (conserva campos desconocidos y passkeys embebidos al editar).

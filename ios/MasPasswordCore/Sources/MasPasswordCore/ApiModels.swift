@@ -41,16 +41,18 @@ public enum ApiModels {
         /// Personal vault converted to a key of its own so it could be granted
         /// to an integration key.
         public let hasOwnKey: Bool
+        public let ownerId: String
 
         public var isShared: Bool { teamId != nil }
         /// Whether its key comes from GET /api/vaults/:id/key.
         public var usesOwnKey: Bool { isShared || hasOwnKey }
 
-        public init(id: String, nameEncrypted: String, teamId: String?, hasOwnKey: Bool = false) {
+        public init(id: String, nameEncrypted: String, teamId: String?, hasOwnKey: Bool = false, ownerId: String = "") {
             self.id = id
             self.nameEncrypted = nameEncrypted
             self.teamId = teamId
             self.hasOwnKey = hasOwnKey
+            self.ownerId = ownerId
         }
     }
 
@@ -243,6 +245,7 @@ public enum ApiModels {
             case nameEncrypted = "name_encrypted"
             case teamId = "team_id"
             case hasOwnKey = "has_own_key"
+            case ownerId = "owner_id"
         }
 
         init(from decoder: Decoder) throws {
@@ -253,7 +256,8 @@ public enum ApiModels {
                 id: c.lenientString(.id),
                 nameEncrypted: c.lenientString(.nameEncrypted),
                 teamId: (teamId?.isEmpty ?? true) ? nil : teamId,
-                hasOwnKey: c.lenientBool(.hasOwnKey)
+                hasOwnKey: c.lenientBool(.hasOwnKey),
+                ownerId: c.lenientString(.ownerId)
             )
         }
     }

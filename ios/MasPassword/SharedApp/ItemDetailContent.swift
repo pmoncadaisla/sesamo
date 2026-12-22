@@ -219,6 +219,8 @@ struct ItemDetailView: View {
                     .keyboardShortcut("e", modifiers: .command)
                     .help(L10n.s("Editar", "Edit"))
 
+                    ItemTransferMenu(item: item)
+
                     Button(role: .destructive) { confirmDelete = true } label: {
                         Image(systemName: "trash")
                     }

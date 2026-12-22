@@ -12,8 +12,17 @@ enum SidebarFilter: Hashable, Sendable {
     case type(String)
     case passkeys
     case vault(String)
+    case team(String)
     case generator
     case audit
+}
+
+extension Array where Element: Identifiable {
+    /// Keeps the first element with each id.
+    func uniqued() -> [Element] {
+        var seen = Set<Element.ID>()
+        return filter { seen.insert($0.id).inserted }
+    }
 }
 
 /// Multi-account central state shared between the native iOS and macOS apps.
@@ -33,7 +42,13 @@ final class AppState: ObservableObject {
     @Published private(set) var accounts: [LinkedAccount] = []
     @Published private(set) var selectedAccountId: String?
     @Published private(set) var sessions: [String: UnlockedSession] = [:]
+    /// Teams by account id, for unlocked accounts.
+    @Published var teams: [String: [TeamInfo]] = [:]
+    /// Item waiting for the user to confirm its move or copy in the main window.
+    @Published var pendingTransfer: ItemTransfer?
     @Published var showAddAccountSheet = false
+    /// Account waiting for the user to confirm its sign-out in the main window.
+    @Published var accountToSignOut: LinkedAccount?
     @Published private(set) var syncing = false
     @Published var lastSyncError: String?
     @Published var toastMessage: String?
@@ -90,27 +105,34 @@ final class AppState: ObservableObject {
         return []
     }
 
+    /// Two linked accounts can be in the same team and both hold its vaults: the
+    /// account on screen goes first, and lists show each vault and item once.
+    private var sessionsByPreference: [UnlockedSession] {
+        let visible = visibleSessions
+        return visible + accounts.compactMap { sessions[$0.id] }.filter { s in !visible.contains { $0 === s } }
+    }
+
     var allUnlockedVaults: [UnlockedVault] {
-        accounts.compactMap { sessions[$0.id] }.flatMap(\.vaults)
+        sessionsByPreference.flatMap(\.vaults).uniqued()
     }
 
     var visibleVaults: [UnlockedVault] {
-        visibleSessions.flatMap(\.vaults)
+        visibleSessions.flatMap(\.vaults).uniqued()
     }
 
     var visibleItems: [DecryptedItem] {
-        visibleSessions.flatMap(\.allItems).sorted(by: UnlockedSession.itemSort)
+        visibleSessions.flatMap(\.allItems).uniqued().sorted(by: UnlockedSession.itemSort)
     }
 
     func findItem(id: String) -> DecryptedItem? {
-        for s in sessions.values {
+        for s in sessionsByPreference {
             if let found = s.item(withId: id) { return found }
         }
         return nil
     }
 
     func vaultName(_ vaultId: String) -> String {
-        for s in sessions.values {
+        for s in sessionsByPreference {
             let n = s.vaultName(vaultId)
             if !n.isEmpty { return n }
         }
@@ -118,7 +140,7 @@ final class AppState: ObservableObject {
     }
 
     func items(inVault vaultId: String) -> [DecryptedItem] {
-        for s in sessions.values {
+        for s in sessionsByPreference {
             if s.vaults.contains(where: { $0.id == vaultId }) {
                 return s.items(inVault: vaultId)
             }
@@ -249,6 +271,7 @@ final class AppState: ObservableObject {
         defaults.set(acctId, forKey: MPConstants.selectedAccountKey)
         showAddAccountSheet = false
         revision += 1
+        Task { await self.refreshTeams(linkedAccount, userId: sessionInfo.userId) }
         resetAutoLockTimer()
         refreshCredentialIdentities()
     }
@@ -367,6 +390,7 @@ final class AppState: ObservableObject {
     func lock(accountId: String) {
         sessions[accountId]?.wipe()
         sessions.removeValue(forKey: accountId)
+        teams.removeValue(forKey: accountId)
         if sessions.isEmpty {
             autoLockTask?.cancel()
             biometricallyCovered = false
@@ -378,19 +402,37 @@ final class AppState: ObservableObject {
         autoLockTask?.cancel()
         for s in sessions.values { s.wipe() }
         sessions.removeAll()
+        teams.removeAll()
         biometricallyCovered = false
         revision += 1
     }
 
     func lock() { lockAll() }
 
-    func unlink(account target: LinkedAccount? = nil) async {
-        guard let acct = target ?? account else { return }
-        if let deviceId = acct.deviceId, let client = ApiClient(account: acct) {
-            try? await client.revokeDevice(id: deviceId)
+    /// Signs one account out of this device: wipes its keys, encrypted cache and
+    /// stored token first (so it also works offline), then revokes the token on
+    /// the server. Other accounts keep their sessions.
+    func signOut(account acct: LinkedAccount) async {
+        guard accounts.contains(where: { $0.id == acct.id }) else { return }
+        await removeLocally(acct)
+        showToast(L10n.s("Sesión cerrada: \(acct.email)", "Signed out: \(acct.email)"))
+
+        guard let deviceId = acct.revocableDeviceId, let client = ApiClient(account: acct) else { return }
+        do {
+            try await client.revokeDevice(id: deviceId)
+        } catch ApiClientError.unauthorized {
+            // Already revoked on the server.
+        } catch {
+            showToast(L10n.s("Sesión cerrada aquí, pero el servidor no respondió. Revoca este dispositivo desde la web.",
+                             "Signed out here, but the server did not respond. Revoke this device from the web."),
+                      seconds: 7)
         }
+    }
+
+    private func removeLocally(_ acct: LinkedAccount) async {
         sessions[acct.id]?.wipe()
         sessions.removeValue(forKey: acct.id)
+        teams.removeValue(forKey: acct.id)
         KeychainStore.deleteBiometricKey(forAccountKey: acct.storageKey)
         SharedCache.clear(forAccountKey: acct.storageKey)
         accounts = KeychainStore.deleteAccount(id: acct.id)
@@ -425,7 +467,7 @@ final class AppState: ObservableObject {
         refreshCredentialIdentities()
     }
 
-    private func syncAccount(_ acct: LinkedAccount) async {
+    func syncAccount(_ acct: LinkedAccount) async {
         guard let s = sessions[acct.id], let client = ApiClient(account: acct) else { return }
         do {
             let info = try await client.fetchSession()
@@ -433,19 +475,26 @@ final class AppState: ObservableObject {
                 ? (SharedCache.load(forAccountKey: acct.storageKey, expectedEmail: acct.email)?.encryptedPrivateKey ?? "")
                 : info.encryptedPrivateKey
             let cache = try await Self.buildCache(client: client, email: info.email, encryptedPrivateKey: keyBlob)
+            // Signed out while downloading: do not write its cache back to disk.
+            guard accounts.contains(where: { $0.id == acct.id }) else { return }
             try SharedCache.save(cache, forAccountKey: acct.storageKey)
             s.applyCache(cache)
+            await refreshTeams(acct, userId: info.userId)
             revision += 1
         } catch ApiClientError.unauthorized {
-            await unlink(account: acct)
+            guard accounts.contains(where: { $0.id == acct.id }) else { return }
+            await removeLocally(acct)
+            showToast(L10n.s("La sesión de \(acct.email) ya no es válida. Vuelve a iniciar sesión.",
+                             "The session for \(acct.email) is no longer valid. Sign in again."), seconds: 7)
         } catch {
+            guard accounts.contains(where: { $0.id == acct.id }) else { return }
             lastSyncError = "\(acct.email): \((error as? LocalizedError)?.errorDescription ?? "\(error)")"
         }
     }
 
     @discardableResult
     func createItem(vaultId: String, data: ItemData) async throws -> DecryptedItem {
-        guard let s = sessions.values.first(where: { $0.vaults.contains(where: { $0.id == vaultId }) }),
+        guard let s = sessionsByPreference.first(where: { $0.vaults.contains(where: { $0.id == vaultId }) }),
               let acct = account(for: s.accountId),
               let client = ApiClient(account: acct) else {
             throw ApiClientError.invalidResponse
@@ -583,7 +632,8 @@ final class AppState: ObservableObject {
     }
 
     func deleteVault(_ vault: UnlockedVault) async throws {
-        guard let acct = account(for: vault.accountId), let client = ApiClient(account: acct) else {
+        guard let acct = account(for: team(id: vault.teamId)?.accountId ?? vault.accountId),
+              let client = ApiClient(account: acct) else {
             throw ApiClientError.invalidResponse
         }
         try await client.deleteVault(id: vault.id)
@@ -614,11 +664,11 @@ final class AppState: ObservableObject {
         }
     }
 
-    func showToast(_ message: String) {
+    func showToast(_ message: String, seconds: Double = 2.2) {
         toastMessage = message
         toastTask?.cancel()
         toastTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             guard !Task.isCancelled else { return }
             self?.toastMessage = nil
         }
@@ -632,7 +682,7 @@ final class AppState: ObservableObject {
         case .type(let t): base = visibleItems.filter { $0.data.type == t }
         case .passkeys: base = visibleItems.filter { $0.data.hasPasskey }
         case .vault(let id): base = items(inVault: id)
-        case .generator, .audit: return []
+        case .team, .generator, .audit: return []
         }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return base }
@@ -654,6 +704,12 @@ final class AppState: ObservableObject {
         s.applyCache(cache)
         revision += 1
         refreshCredentialIdentities()
+
+        let shared = Set(s.vaults.filter(\.isShared).map(\.id))
+        let others = accounts.filter { other in
+            other.id != acct.id && sessions[other.id]?.vaults.contains { shared.contains($0.id) } == true
+        }
+        if !others.isEmpty { Task { for other in others { await self.syncAccount(other) } } }
     }
 
     private static func buildCache(client: ApiClient, email: String, encryptedPrivateKey: String) async throws -> VaultCache {
@@ -666,7 +722,7 @@ final class AppState: ObservableObject {
                 wrappedKey = try? await client.fetchVaultKey(vaultId: vault.id)
                 if wrappedKey == nil { continue }
             }
-            cachedVaults.append(.init(id: vault.id, nameEncrypted: vault.nameEncrypted, teamId: vault.teamId, encryptedVaultKey: wrappedKey, hasOwnKey: vault.hasOwnKey))
+            cachedVaults.append(.init(id: vault.id, nameEncrypted: vault.nameEncrypted, teamId: vault.teamId, encryptedVaultKey: wrappedKey, hasOwnKey: vault.hasOwnKey, ownerId: vault.ownerId))
             let items = try await client.fetchItems(vaultId: vault.id)
             cachedItems.append(contentsOf: items.map {
                 .init(id: $0.id, vaultId: $0.vaultId, dataEncrypted: $0.dataEncrypted, version: $0.version)
