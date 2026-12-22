@@ -10,7 +10,6 @@ struct UnlockSharedView: View {
     @State private var working = false
     @State private var errorMessage: String?
     @State private var lastAutoBioAccountId: String?
-    @State private var confirmUnlink = false
 
     private var targetAccount: LinkedAccount? { appState.account }
 
@@ -99,12 +98,14 @@ struct UnlockSharedView: View {
 
             Spacer()
 
-            Button(L10n.s("Desvincular esta cuenta…", "Unlink this account…"), role: .destructive) {
-                confirmUnlink = true
+            Button {
+                appState.accountToSignOut = targetAccount
+            } label: {
+                Label(L10n.s("Cerrar sesión de esta cuenta…", "Sign out of this account…"),
+                      systemImage: "rectangle.portrait.and.arrow.right")
             }
-            .font(.footnote)
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .buttonStyle(.bordered)
+            .controlSize(.small)
             .padding(.bottom, 16)
         }
         .padding(24)
@@ -113,15 +114,6 @@ struct UnlockSharedView: View {
             masterPassword = ""
             errorMessage = nil
             maybeAutoBio()
-        }
-        .confirmationDialog(
-            L10n.s("¿Desvincular \(targetAccount?.email ?? "")?", "Unlink \(targetAccount?.email ?? "")?"),
-            isPresented: $confirmUnlink,
-            titleVisibility: .visible
-        ) {
-            Button(L10n.s("Desvincular", "Unlink"), role: .destructive) {
-                Task { await appState.unlink(account: targetAccount) }
-            }
         }
     }
 

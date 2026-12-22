@@ -26,6 +26,14 @@ struct LinkedAccount: Codable, Equatable, Hashable, Identifiable, Sendable {
         return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Id used to revoke this device's token. Accounts linked with a pairing code
+    /// have no stored `deviceId`, but the token embeds it: `mpd_<uuid>_<secret>`.
+    var revocableDeviceId: String? {
+        if let deviceId { return deviceId }
+        guard token.hasPrefix("mpd_") else { return nil }
+        return UUID(uuidString: String(token.dropFirst(4).prefix(36)))?.uuidString.lowercased()
+    }
+
     var hostLabel: String {
         URL(string: serverUrl)?.host?.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression) ?? serverUrl
     }

@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Reusable 1Password-style account switcher menu (macOS sidebar, macOS menu bar,
-/// iOS toolbar, and the Unlock screen).
+#if os(iOS)
+/// Account switcher menu for the iOS toolbar and the unlock screen. The Mac app
+/// has its own in macos/Sources/AccountSwitcher.swift.
 struct AccountSwitcherMenu: View {
     @EnvironmentObject private var appState: AppState
     var compact: Bool = false
@@ -60,6 +61,11 @@ struct AccountSwitcherMenu: View {
                     )
                 }
             }
+
+            if !appState.accounts.isEmpty {
+                Divider()
+                SignOutMenuItems()
+            }
         } label: {
             if compact {
                 if appState.isShowingAllAccounts {
@@ -113,5 +119,72 @@ struct AccountSwitcherMenu: View {
             }
         }
         .menuStyle(.borderlessButton)
+    }
+}
+#endif
+
+/// "Sign out…" for the only account, or a submenu to pick which one. Shared by the
+/// account switcher and the macOS menu bar menu.
+struct SignOutMenuItems: View {
+    @EnvironmentObject private var appState: AppState
+    /// Runs after picking an account, e.g. to open the window that asks for confirmation.
+    var onRequest: (() -> Void)? = nil
+
+    var body: some View {
+        if appState.hasMultipleAccounts {
+            Menu {
+                ForEach(appState.accounts) { acct in
+                    Button(appState.hasMultipleServers ? "\(acct.email) · \(acct.hostLabel)" : acct.email) {
+                        request(acct)
+                    }
+                }
+            } label: {
+                Label(L10n.s("Cerrar sesión de", "Sign out of"), systemImage: "rectangle.portrait.and.arrow.right")
+            }
+        } else if let acct = appState.accounts.first {
+            Button(role: .destructive) {
+                request(acct)
+            } label: {
+                Label(L10n.s("Cerrar sesión…", "Sign out…"), systemImage: "rectangle.portrait.and.arrow.right")
+            }
+        }
+    }
+
+    private func request(_ acct: LinkedAccount) {
+        appState.accountToSignOut = acct
+        onRequest?()
+    }
+}
+
+extension View {
+    /// Asks before signing `account` out; clears the binding either way.
+    func signOutConfirmation(_ account: Binding<LinkedAccount?>, onSignedOut: (() -> Void)? = nil) -> some View {
+        modifier(SignOutConfirmation(account: account, onSignedOut: onSignedOut))
+    }
+}
+
+private struct SignOutConfirmation: ViewModifier {
+    @EnvironmentObject private var appState: AppState
+    @Binding var account: LinkedAccount?
+    let onSignedOut: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
+            L10n.s("¿Cerrar la sesión de \(account?.email ?? "")?", "Sign out of \(account?.email ?? "")?"),
+            isPresented: Binding(get: { account != nil }, set: { if !$0 { account = nil } }),
+            titleVisibility: .visible,
+            presenting: account
+        ) { target in
+            Button(L10n.s("Cerrar sesión", "Sign out"), role: .destructive) {
+                Task {
+                    await appState.signOut(account: target)
+                    onSignedOut?()
+                }
+            }
+            Button(L10n.s("Cancelar", "Cancel"), role: .cancel) {}
+        } message: { _ in
+            Text(L10n.s("Se borran sus claves y su copia cifrada de este dispositivo. Tus contraseñas siguen en el servidor y las demás cuentas no cambian.",
+                        "Its keys and encrypted copy are removed from this device. Your passwords stay on the server and other accounts are not affected."))
+        }
     }
 }

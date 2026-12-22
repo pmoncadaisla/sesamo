@@ -30,10 +30,6 @@ struct SesamoMacApp: App {
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(!appState.anyUnlocked || appState.syncing)
 
-                Button(L10n.s("Añadir cuenta…", "Add account…")) {
-                    appState.showAddAccountSheet = true
-                }
-
                 Divider()
 
                 Button(L10n.s("Bloquear todo", "Lock all")) {
@@ -42,27 +38,65 @@ struct SesamoMacApp: App {
                 .keyboardShortcut("l", modifiers: .command)
                 .disabled(!appState.anyUnlocked)
             }
+            CommandMenu(L10n.s("Cuenta", "Account")) {
+                // The add-account sheet and the sign-out dialog live in the main
+                // window, which may be closed.
+                AccountCommands(openMain: openMain)
+                    .environmentObject(appState)
+            }
         }
 
         Settings {
             SettingsFormContent()
                 .environmentObject(appState)
                 .tint(SesamoTheme.accent)
-                .frame(width: 480, height: 480)
+                .frame(width: 540, height: 520)
+                .onChange(of: appState.showAddAccountSheet) { if $0 { openMain() } }
         }
 
         MenuBarExtra {
-            MenuBarQuickView {
-                NSApp.activate(ignoringOtherApps: true)
-                openWindow(id: "main")
-            }
-            .environmentObject(appState)
-            .tint(SesamoTheme.accent)
+            MenuBarQuickView(onOpenMain: openMain)
+                .environmentObject(appState)
+                .onChange(of: appState.showAddAccountSheet) { if $0 { openMain() } }
+                .onChange(of: appState.accountToSignOut) { if $0 != nil { openMain() } }
+                .tint(SesamoTheme.accent)
         } label: {
             Image(systemName: appState.anyUnlocked ? "lock.open.fill" : "lock.fill")
                 .accessibilityLabel("Sésamo")
         }
         .menuBarExtraStyle(.window)
+    }
+
+    private func openMain() {
+        NSApp.activate(ignoringOtherApps: true)
+        openWindow(id: "main")
+    }
+}
+
+/// Contents of the "Account" menu: switch, add and sign out.
+private struct AccountCommands: View {
+    @EnvironmentObject private var appState: AppState
+    let openMain: () -> Void
+
+    var body: some View {
+        ForEach(appState.accounts) { acct in
+            Toggle(acct.email, isOn: Binding(
+                get: { !appState.isShowingAllAccounts && appState.selectedAccountId == acct.id },
+                set: { _ in
+                    appState.switchAccount(to: acct.id)
+                    openMain()
+                }
+            ))
+        }
+        if !appState.accounts.isEmpty { Divider() }
+        Button(L10n.s("Añadir cuenta…", "Add account…")) {
+            appState.showAddAccountSheet = true
+            openMain()
+        }
+        if !appState.accounts.isEmpty {
+            Divider()
+            SignOutMenuItems(onRequest: openMain)
+        }
     }
 }
 
@@ -87,6 +121,8 @@ struct MacRootView: View {
                 .environmentObject(appState)
                 .tint(SesamoTheme.accent)
         }
+        .signOutConfirmation($appState.accountToSignOut)
+        .itemTransferConfirmation($appState.pendingTransfer)
         .overlay(alignment: .bottom) {
             ToastOverlay(message: appState.toastMessage)
         }

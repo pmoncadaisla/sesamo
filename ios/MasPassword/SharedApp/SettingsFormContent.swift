@@ -5,9 +5,9 @@ import LocalAuthentication
 struct SettingsFormContent: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.openURL) private var openURL
-    var onUnlinked: (() -> Void)? = nil
+    var onSignedOut: (() -> Void)? = nil
 
-    @State private var accountToUnlink: LinkedAccount?
+    @State private var accountToSignOut: LinkedAccount?
     @State private var bioError: String?
     @State private var showIntegrationKeys = false
 
@@ -40,12 +40,17 @@ struct SettingsFormContent: View {
                             .controlSize(.small)
                         }
                         Button(role: .destructive) {
-                            accountToUnlink = acct
+                            accountToSignOut = acct
                         } label: {
-                            Image(systemName: "trash")
+                            #if os(macOS)
+                            Text(L10n.s("Cerrar sesión", "Sign out"))
+                            #else
+                            Image(systemName: "rectangle.portrait.and.arrow.right")
+                                .accessibilityLabel(L10n.s("Cerrar sesión", "Sign out"))
+                            #endif
                         }
-                        .buttonStyle(.borderless)
-                        .help(L10n.s("Desvincular cuenta", "Unlink account"))
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
                     .padding(.vertical, 2)
                 }
@@ -158,22 +163,8 @@ struct SettingsFormContent: View {
         .sheet(isPresented: $showIntegrationKeys) {
             IntegrationKeysView().environmentObject(appState)
         }
-        .confirmationDialog(
-            L10n.s("¿Desvincular \(accountToUnlink?.email ?? "")?", "Unlink \(accountToUnlink?.email ?? "")?"),
-            isPresented: Binding(get: { accountToUnlink != nil }, set: { if !$0 { accountToUnlink = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button(L10n.s("Desvincular", "Unlink"), role: .destructive) {
-                guard let target = accountToUnlink else { return }
-                accountToUnlink = nil
-                Task {
-                    await appState.unlink(account: target)
-                    if appState.accounts.isEmpty { onUnlinked?() }
-                }
-            }
-        } message: {
-            Text(L10n.s("Solo se eliminará esta cuenta de este dispositivo. El resto de cuentas y tus datos en el servidor no se ven afectados.",
-                        "Only this account is removed from this device. Other accounts and your server data stay untouched."))
+        .signOutConfirmation($accountToSignOut) {
+            if appState.accounts.isEmpty { onSignedOut?() }
         }
     }
 

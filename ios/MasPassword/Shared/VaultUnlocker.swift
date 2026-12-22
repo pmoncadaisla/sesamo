@@ -9,6 +9,8 @@ struct UnlockedVault: Identifiable, Equatable, Hashable, Sendable {
     let name: String
     let isShared: Bool
     let usesOwnKey: Bool
+    var teamId: String? = nil
+    var ownerId: String? = nil
 }
 
 struct DecryptedItem: Identifiable, Equatable, Sendable {
@@ -92,7 +94,8 @@ final class UnlockedSession: @unchecked Sendable {
             guard let name = try? VaultCrypto.decrypt(key: key, encoded: vault.nameEncrypted) else { continue }
             newVaults.append(UnlockedVault(
                 id: vault.id, accountId: accountId, accountEmail: email,
-                name: name, isShared: vault.teamId != nil, usesOwnKey: vault.usesOwnKey
+                name: name, isShared: vault.teamId != nil, usesOwnKey: vault.usesOwnKey,
+                teamId: vault.teamId, ownerId: vault.ownerId
             ))
         }
 
