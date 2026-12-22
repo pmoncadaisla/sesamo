@@ -102,9 +102,11 @@ struct MacMainView: View {
     }
 
     private var sidebar: some View {
-        let allCount = appState.session?.allItems.count ?? 0
-        let favCount = appState.session?.allItems.filter { $0.data.favorite }.count ?? 0
-        let auditCount = appState.session?.securityAudit().issueCount ?? 0
+        let allItems = appState.visibleItems
+        let allCount = allItems.count
+        let favCount = allItems.filter { $0.data.favorite }.count
+        let auditCount = appState.securityAudit().issueCount
+        let vaults = appState.visibleVaults
         return List(selection: $sidebarSelection) {
             Section {
                 sidebarRow(L10n.s("Todos los elementos", "All items"), icon: "square.grid.2x2", count: allCount, tag: .all)
@@ -115,7 +117,7 @@ struct MacMainView: View {
                 sidebarRow(L10n.s("Tarjetas", "Cards"), icon: "creditcard.fill", count: countType("card"), tag: .type("card"))
                 sidebarRow(L10n.s("Notas seguras", "Secure notes"), icon: "note.text", count: countType("note"), tag: .type("note"))
                 sidebarRow(L10n.s("Identidades", "Identities"), icon: "person.text.rectangle.fill", count: countType("identity"), tag: .type("identity"))
-                sidebarRow("Passkeys", icon: "person.badge.key.fill", count: appState.session?.allItems.filter { $0.data.hasPasskey }.count ?? 0, tag: .passkeys)
+                sidebarRow("Passkeys", icon: "person.badge.key.fill", count: allItems.filter { $0.data.hasPasskey }.count, tag: .passkeys)
             }
             Section(L10n.s("Herramientas", "Tools")) {
                 Label(L10n.s("Generador", "Generator"), systemImage: "wand.and.stars")
@@ -135,11 +137,13 @@ struct MacMainView: View {
                 .tag(SidebarFilter.audit)
             }
             Section {
-                ForEach(appState.session?.vaults ?? []) { vault in
+                ForEach(vaults) { vault in
+                    let baseName = vault.name.isEmpty ? L10n.s("Bóveda", "Vault") : vault.name
+                    let label = appState.isShowingAllAccounts ? "\(baseName) · \(vault.accountEmail)" : baseName
                     sidebarRow(
-                        vault.name.isEmpty ? L10n.s("Bóveda", "Vault") : vault.name,
+                        label,
                         icon: vault.isShared ? "person.2.fill" : "lock.fill",
-                        count: appState.session?.items(inVault: vault.id).count ?? 0,
+                        count: appState.items(inVault: vault.id).count,
                         tag: .vault(vault.id)
                     )
                     .contextMenu {
@@ -160,25 +164,25 @@ struct MacMainView: View {
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom) {
-            if let email = appState.account?.email {
-                HStack(spacing: 8) {
-                    SesamoBadgeIcon(size: 20)
-                    Text(email)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Spacer()
-                }
-                .padding(.horizontal, 14)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            AccountSwitcherMenu()
+                .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .background(.bar)
+        }
+        .onChange(of: appState.selectedAccountId) { _ in
+            if case .vault(let vid) = activeFilter,
+               !appState.visibleVaults.contains(where: { $0.id == vid }) {
+                sidebarSelection = .all
+            }
+            if let sid = selectedItemId, !appState.visibleItems.contains(where: { $0.id == sid }) {
+                selectedItemId = nil
             }
         }
     }
 
     private func countType(_ t: String) -> Int {
-        appState.session?.allItems.filter { $0.data.type == t }.count ?? 0
+        appState.visibleItems.filter { $0.data.type == t }.count
     }
 
     private func sidebarRow(_ title: String, icon: String, count: Int, tag: SidebarFilter) -> some View {
@@ -225,7 +229,13 @@ struct MacMainView: View {
                     )
                 } else {
                     List(items, selection: $selectedItemId) { item in
-                        ItemListRowView(item: item, vaultName: showVaultTag ? appState.session?.vaultName(item.vaultId) : nil)
+                        let vTag: String? = {
+                            if appState.isShowingAllAccounts {
+                                return [appState.vaultName(item.vaultId), item.accountEmail].filter { !$0.isEmpty }.joined(separator: " · ")
+                            }
+                            return showVaultTag ? appState.vaultName(item.vaultId) : nil
+                        }()
+                        ItemListRowView(item: item, vaultName: vTag)
                             .tag(item.id)
                             .contextMenu { itemContextMenu(item) }
                     }
@@ -237,7 +247,7 @@ struct MacMainView: View {
 
     private var showVaultTag: Bool {
         if case .vault = activeFilter { return false }
-        return (appState.session?.vaults.count ?? 0) > 1
+        return appState.visibleVaults.count > 1
     }
 
     private var columnTitle: String {
@@ -246,7 +256,9 @@ struct MacMainView: View {
         case .favorites: return L10n.s("Favoritos", "Favorites")
         case .type(let t): return L10n.typeName(t)
         case .passkeys: return "Passkeys"
-        case .vault(let id): return appState.session?.vaultName(id) ?? L10n.s("Bóveda", "Vault")
+        case .vault(let id):
+            let n = appState.vaultName(id)
+            return n.isEmpty ? L10n.s("Bóveda", "Vault") : n
         case .generator: return L10n.s("Generador", "Generator")
         case .audit: return L10n.s("Seguridad", "Security")
         }

@@ -14,7 +14,7 @@ final class WebAuthRunner: NSObject, ObservableObject, ASWebAuthenticationPresen
 
     private var activeSession: ASWebAuthenticationSession?
 
-    func signIn(serverUrl: String, providerId: String) async throws -> String? {
+    func signIn(serverUrl: String, providerId: String, preferFreshLogin: Bool = false) async throws -> String? {
         let base = AppState.normalizeServerUrl(serverUrl)
         guard let encodedProvider = providerId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               let encodedRedirect = MPConstants.callbackUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
@@ -42,7 +42,7 @@ final class WebAuthRunner: NSObject, ObservableObject, ASWebAuthenticationPresen
                 }
             }
             session.presentationContextProvider = self
-            session.prefersEphemeralWebBrowserSession = false
+            session.prefersEphemeralWebBrowserSession = preferFreshLogin
             self.activeSession = session
             if !session.start() {
                 self.activeSession = nil

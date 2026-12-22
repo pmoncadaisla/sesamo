@@ -9,11 +9,10 @@ struct SecurityAuditView: View {
 
     var body: some View {
         let _ = appState.revision
-        let report = appState.session?.securityAudit()
-            ?? SecurityAuditReport(totalLogins: 0, weakIds: [], reusedIds: [], noTotpIds: [])
-        let weak = report.weakIds.compactMap { appState.session?.item(withId: $0) }
-        let reused = report.reusedIds.compactMap { appState.session?.item(withId: $0) }
-        let noTotp = report.noTotpIds.compactMap { appState.session?.item(withId: $0) }
+        let report = appState.securityAudit()
+        let weak = report.weakIds.compactMap { appState.findItem(id: $0) }
+        let reused = report.reusedIds.compactMap { appState.findItem(id: $0) }
+        let noTotp = report.noTotpIds.compactMap { appState.findItem(id: $0) }
 
         List {
             Section {

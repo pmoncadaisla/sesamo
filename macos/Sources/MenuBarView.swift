@@ -13,12 +13,17 @@ struct MenuBarQuickView: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        VStack(spacing: 0) {
+        let _ = appState.revision
+        return VStack(spacing: 0) {
             HStack(spacing: 8) {
-                SesamoBadgeIcon(size: 20)
-                Text("sésamo").font(.headline)
-                Spacer()
-                if appState.phase == .unlocked {
+                if appState.accounts.isEmpty {
+                    SesamoBadgeIcon(size: 20)
+                    Text("sésamo").font(.headline)
+                    Spacer()
+                } else {
+                    AccountSwitcherMenu()
+                }
+                if appState.anyUnlocked {
                     Button {
                         appState.copy(PasswordGenerator.generate(.init(length: 20)), sensitive: true)
                     } label: {
@@ -27,7 +32,7 @@ struct MenuBarQuickView: View {
                     .buttonStyle(.borderless)
                     .help(L10n.s("Generar y copiar contraseña", "Generate & copy password"))
 
-                    Button { appState.lock() } label: {
+                    Button { appState.lockAll() } label: {
                         Image(systemName: "lock")
                     }
                     .buttonStyle(.borderless)
@@ -63,7 +68,7 @@ struct MenuBarQuickView: View {
                     if let email = appState.account?.email {
                         Text(email).font(.caption).foregroundStyle(.secondary)
                     }
-                    if appState.hasBiometricKey {
+                    if appState.hasBiometricKey(for: appState.account) {
                         Button {
                             Task {
                                 unlocking = true

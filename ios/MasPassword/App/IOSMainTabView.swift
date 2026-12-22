@@ -2,11 +2,12 @@ import SwiftUI
 import MasPasswordCore
 
 struct IOSLinkView: View {
+    var isModal: Bool = false
     @State private var showScanner = false
     @State private var scannerCallback: ((String) -> Void)?
 
     var body: some View {
-        SignInSharedView(onRequestQRScan: { onCode in
+        SignInSharedView(isModal: isModal, onRequestQRScan: { onCode in
             scannerCallback = onCode
             showScanner = true
         })
@@ -154,7 +155,10 @@ struct IOSMainTabView: View {
             } else {
                 ForEach(items) { item in
                     NavigationLink(value: item.id) {
-                        ItemListRowView(item: item, vaultName: appState.session?.vaultName(item.vaultId))
+                        let vTag = appState.isShowingAllAccounts
+                            ? [appState.vaultName(item.vaultId), item.accountEmail].filter { !$0.isEmpty }.joined(separator: " · ")
+                            : appState.vaultName(item.vaultId)
+                        ItemListRowView(item: item, vaultName: vTag)
                     }
                     .swipeActions(edge: .leading, allowsFullSwipe: true) {
                         Button {
@@ -182,11 +186,14 @@ struct IOSMainTabView: View {
         .refreshable { await appState.sync() }
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
-                if appState.syncing { ProgressView() }
+                HStack(spacing: 8) {
+                    AccountSwitcherMenu(compact: true)
+                    if appState.syncing { ProgressView() }
+                }
             }
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 Button { showNewItem = true } label: { Image(systemName: "plus") }
-                Button { appState.lock() } label: { Image(systemName: "lock") }
+                Button { appState.lockAll() } label: { Image(systemName: "lock") }
             }
         }
     }
@@ -203,7 +210,7 @@ struct IOSMainTabView: View {
 
     private var vaultsTab: some View {
         let _ = appState.revision
-        let vaults = appState.session?.vaults ?? []
+        let vaults = appState.visibleVaults
         return List {
             ForEach(vaults) { vault in
                 NavigationLink {
@@ -215,9 +222,10 @@ struct IOSMainTabView: View {
                             .frame(width: 28)
                         VStack(alignment: .leading) {
                             Text(vault.name.isEmpty ? L10n.s("Bóveda", "Vault") : vault.name)
-                            Text("\(appState.session?.items(inVault: vault.id).count ?? 0) "
+                            Text("\(appState.items(inVault: vault.id).count) "
                                  + L10n.s("elementos", "items")
-                                 + (vault.isShared ? L10n.s(" · compartida", " · shared") : ""))
+                                 + (vault.isShared ? L10n.s(" · compartida", " · shared") : "")
+                                 + (appState.isShowingAllAccounts ? " · \(vault.accountEmail)" : ""))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -228,6 +236,9 @@ struct IOSMainTabView: View {
         .navigationTitle(L10n.s("Bóvedas", "Vaults"))
         .refreshable { await appState.sync() }
         .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                AccountSwitcherMenu(compact: true)
+            }
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button { showNewVault = true } label: { Image(systemName: "plus") }
             }

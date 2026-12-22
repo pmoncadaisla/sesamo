@@ -55,10 +55,13 @@ struct ItemEditorView: View {
                     }
                     .pickerStyle(.segmented)
 
-                    if let vaults = appState.session?.vaults, !vaults.isEmpty {
+                    let vaults = appState.visibleVaults
+                    if !vaults.isEmpty {
                         Picker(L10n.s("Bóveda", "Vault"), selection: $vaultId) {
                             ForEach(vaults) { v in
-                                Text(v.name + (v.isShared ? L10n.s(" (compartida)", " (shared)") : "")).tag(v.id)
+                                let suffix = (v.isShared ? L10n.s(" (compartida)", " (shared)") : "")
+                                    + (appState.hasMultipleAccounts ? " · \(v.accountEmail)" : "")
+                                Text(v.name + suffix).tag(v.id)
                             }
                         }
                     }
@@ -221,7 +224,7 @@ struct ItemEditorView: View {
             tagsText = d.tags.joined(separator: ", ")
             customFields = d.customFields.map { EditableField(label: $0.label, value: $0.value, hidden: $0.hidden) }
         } else {
-            let vaults = appState.session?.vaults ?? []
+            let vaults = appState.visibleVaults
             vaultId = defaultVaultId
                 ?? vaults.first(where: { !$0.isShared })?.id
                 ?? vaults.first?.id

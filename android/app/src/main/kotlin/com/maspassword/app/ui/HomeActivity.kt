@@ -77,7 +77,7 @@ class HomeActivity : AppCompatActivity() {
     private lateinit var genPwOpts: View
 
     // Settings views
-    private lateinit var setAccount: TextView
+    private lateinit var setAccountsContainer: LinearLayout
     private lateinit var setBioSwitch: MaterialSwitch
     private lateinit var setAutoTotp: MaterialSwitch
     private lateinit var setAutoLockBtn: Button
@@ -92,6 +92,9 @@ class HomeActivity : AppCompatActivity() {
         setContentView(R.layout.activity_home)
         toolbar = findViewById(R.id.home_toolbar)
         setSupportActionBar(toolbar)
+        toolbar.setOnClickListener {
+            AccountSwitcher.show(this) { handleAccountChanged() }
+        }
 
         tabItems = findViewById(R.id.tab_items)
         tabVaults = findViewById(R.id.tab_vaults)
@@ -121,14 +124,36 @@ class HomeActivity : AppCompatActivity() {
         switchTab(R.id.nav_items)
     }
 
-    override fun onStart() {
-        super.onStart()
+    private fun handleAccountChanged() {
         val app = App.from(this)
-        if (app.session.checkAutoLock(app.store.autoLockMinutes) || !app.session.isUnlocked) {
+        selectedVaultId = null
+        if (!app.store.isLinked || !app.session.isSelectionUnlocked(app.store)) {
             startActivity(Intent(this, RouterActivity::class.java))
             finish()
             return
         }
+        updateToolbarSubtitle()
+        refreshUI()
+        loadItems(force = false)
+    }
+
+    private fun updateToolbarSubtitle() {
+        val app = App.from(this)
+        toolbar.subtitle = when {
+            app.session.isShowingAll(app.store) -> getString(R.string.acct_all_fmt, app.session.unlockedCount) + " ▾"
+            else -> app.store.activeAccount()?.let { "${it.email} ▾" }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val app = App.from(this)
+        if (app.session.checkAutoLock(app.store.autoLockMinutes) || !app.session.isSelectionUnlocked(app.store)) {
+            startActivity(Intent(this, RouterActivity::class.java))
+            finish()
+            return
+        }
+        updateToolbarSubtitle()
         refreshUI()
         loadItems(force = false)
     }
@@ -136,7 +161,7 @@ class HomeActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         val app = App.from(this)
-        if (app.session.isUnlocked) app.session.backgroundedAtMillis = System.currentTimeMillis()
+        if (app.session.anyUnlocked) app.session.backgroundedAtMillis = System.currentTimeMillis()
     }
 
     private fun switchTab(id: Int) {
@@ -152,7 +177,7 @@ class HomeActivity : AppCompatActivity() {
             R.id.nav_generator -> getString(R.string.nav_generator)
             R.id.nav_security -> getString(R.string.nav_security)
             R.id.nav_settings -> getString(R.string.nav_settings)
-            else -> selectedVaultId?.let { App.from(this).session.snapshot?.vaultNames?.get(it) } ?: getString(R.string.app_name)
+            else -> selectedVaultId?.let { App.from(this).session.findVault(it)?.name } ?: getString(R.string.app_name)
         }
         if (id == R.id.nav_generator && genOutput.text.isNullOrEmpty()) regeneratePassword()
         if (id == R.id.nav_security) renderAudit()
@@ -195,7 +220,7 @@ class HomeActivity : AppCompatActivity() {
             selectedCategory = checked ?: "all"
             if (selectedCategory == "all") selectedVaultId = null
             if (currentTabId == R.id.nav_items) {
-                toolbar.title = selectedVaultId?.let { App.from(this).session.snapshot?.vaultNames?.get(it) }
+                toolbar.title = selectedVaultId?.let { App.from(this).session.findVault(it)?.name }
                     ?: getString(R.string.app_name)
             }
             applyItemFilter()
@@ -270,24 +295,29 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun setupSettingsTab() {
-        setAccount = findViewById(R.id.set_account)
+        setAccountsContainer = findViewById(R.id.set_accounts_container)
         setBioSwitch = findViewById(R.id.set_biometric)
         setAutoTotp = findViewById(R.id.set_autototp)
         setAutoLockBtn = findViewById(R.id.set_autolock_btn)
 
+        findViewById<Button>(R.id.set_add_account_btn).setOnClickListener {
+            startActivity(Intent(this, LinkActivity::class.java))
+        }
+
         setBioSwitch.setOnCheckedChangeListener { _, isChecked ->
             if (suppressBioToggle) return@setOnCheckedChangeListener
             val app = App.from(this)
+            val acct = app.store.activeAccount() ?: run { setBioCheckedSilent(false); return@setOnCheckedChangeListener }
             if (!isChecked) {
-                app.store.clearBiometric()
+                app.store.clearBiometric(acct.storageKey)
                 return@setOnCheckedChangeListener
             }
-            val derived = app.session.derivedKey
+            val derived = app.session.get(acct.id)?.derivedKey
             if (derived == null || !BiometricGate.availableStrong(this)) {
                 setBioCheckedSilent(false)
                 return@setOnCheckedChangeListener
             }
-            val cipher = runCatching { BiometricKeyStore.encryptCipher() }.getOrNull()
+            val cipher = runCatching { BiometricKeyStore.encryptCipher(acct.storageKey) }.getOrNull()
             if (cipher == null) {
                 setBioCheckedSilent(false)
                 Toast.makeText(this, R.string.error_generic, Toast.LENGTH_SHORT).show()
@@ -296,16 +326,13 @@ class HomeActivity : AppCompatActivity() {
             BiometricGate.authenticateCrypto(
                 this,
                 getString(R.string.menu_biometric),
-                app.store.email,
+                acct.email,
                 getString(android.R.string.cancel),
                 cipher,
                 onSuccess = { authed ->
                     val wrapped = runCatching { BiometricKeyStore.wrap(authed, derived) }.getOrNull()
-                    if (wrapped != null) {
-                        app.store.biometricKeyBlob = wrapped
-                    } else {
-                        setBioCheckedSilent(false)
-                    }
+                    if (wrapped != null) app.store.setBiometricKeyBlob(acct.storageKey, wrapped)
+                    else setBioCheckedSilent(false)
                 },
                 onCancelOrFail = { setBioCheckedSilent(false) },
             )
@@ -350,10 +377,34 @@ class HomeActivity : AppCompatActivity() {
 
     private fun renderSettings() {
         val app = App.from(this)
-        setAccount.text = "${app.store.email.orEmpty()}\n${app.store.serverUrl.orEmpty()}"
-        val strong = BiometricGate.availableStrong(this)
+        setAccountsContainer.removeAllViews()
+        val accounts = app.store.loadAccounts()
+        for (acct in accounts) {
+            val isOpen = app.session.isUnlocked(acct.id)
+            val isSel = app.store.selectedAccountId == acct.id
+            val row = layoutInflater.inflate(R.layout.row_item, setAccountsContainer, false)
+            row.findViewById<TextView>(R.id.row_initial).text = acct.email.take(1).uppercase()
+            row.findViewById<TextView>(R.id.row_title).text = (if (isSel) "✓ " else "") + acct.email
+            row.findViewById<TextView>(R.id.row_subtitle).text =
+                "${acct.hostLabel} · ${getString(if (isOpen) R.string.acct_open else R.string.acct_locked)}"
+            row.findViewById<View>(R.id.row_favorite).visibility = View.GONE
+            row.setOnClickListener {
+                app.store.selectedAccountId = acct.id
+                handleAccountChanged()
+            }
+            row.setOnLongClickListener {
+                confirmUnlinkAccount(acct)
+                true
+            }
+            setAccountsContainer.addView(row)
+        }
+        val active = app.store.activeAccount()
+        val strong = BiometricGate.availableStrong(this) && active != null && app.session.isUnlocked(active.id)
         setBioSwitch.visibility = if (strong) View.VISIBLE else View.GONE
-        setBioCheckedSilent(app.store.biometricEnabled)
+        if (active != null) {
+            setBioSwitch.text = if (accounts.size > 1) "${getString(R.string.menu_biometric)} (${active.email})" else getString(R.string.menu_biometric)
+            setBioCheckedSilent(app.store.isBiometricEnabled(active.storageKey))
+        }
         setAutoTotp.isChecked = app.store.autoCopyTotp
         setAutoLockBtn.text = "${getString(R.string.set_autolock)}: ${autoLockLabel(app.store.autoLockMinutes)}"
     }
@@ -361,16 +412,19 @@ class HomeActivity : AppCompatActivity() {
     private fun loadItems(force: Boolean) {
         val app = App.from(this)
         swipeRefresh.isRefreshing = true
-        Bg.submit(work = { app.repo.loadAll(force) }) { result ->
+        Bg.submit(work = { app.repo.loadAllUnlocked(force) }) { result ->
             swipeRefresh.isRefreshing = false
             result.fold(
-                onSuccess = { refreshUI() },
-                onFailure = { e ->
-                    if (e is ApiException && e.isUnauthorized) {
-                        app.session.lock()
+                onSuccess = {
+                    if (!app.store.isLinked || !app.session.isSelectionUnlocked(app.store)) {
                         startActivity(Intent(this, RouterActivity::class.java))
                         finish()
-                    } else if (app.session.snapshot == null) {
+                    } else {
+                        refreshUI()
+                    }
+                },
+                onFailure = { e ->
+                    if (app.session.visibleItems(app.store).isEmpty()) {
                         emptyText.visibility = View.VISIBLE
                         emptyText.text = e.message ?: getString(R.string.error_generic)
                     }
@@ -387,7 +441,9 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun applyItemFilter() {
-        val all = App.from(this).session.snapshot?.items.orEmpty()
+        val app = App.from(this)
+        val all = app.session.visibleItems(app.store)
+        adapter.showAccountEmail = app.session.isShowingAll(app.store)
         val filtered = all.filter { it ->
             if (selectedVaultId != null && it.vaultId != selectedVaultId) return@filter false
             when (selectedCategory) {
@@ -405,14 +461,18 @@ class HomeActivity : AppCompatActivity() {
 
     private fun renderVaults() {
         vaultsContainer.removeAllViews()
-        val snap = App.from(this).session.snapshot ?: return
-        for (v in snap.vaults) {
-            val count = snap.items.count { it.vaultId == v.id }
+        val app = App.from(this)
+        val showAll = app.session.isShowingAll(app.store)
+        val allItems = app.session.visibleItems(app.store)
+        for (v in app.session.visibleVaults(app.store)) {
+            val count = allItems.count { it.vaultId == v.id }
             val row = layoutInflater.inflate(R.layout.row_item, vaultsContainer, false)
             row.findViewById<TextView>(R.id.row_initial).text = if (v.isShared) "👥" else "🔒"
             row.findViewById<TextView>(R.id.row_title).text = v.name
             row.findViewById<TextView>(R.id.row_subtitle).text =
-                "$count ${getString(R.string.items_label)}" + if (v.isShared) " · ${getString(R.string.shared_label)}" else ""
+                "$count ${getString(R.string.items_label)}" +
+                    (if (v.isShared) " · ${getString(R.string.shared_label)}" else "") +
+                    (if (showAll) " · ${v.accountEmail}" else "")
             row.findViewById<View>(R.id.row_favorite).visibility = View.GONE
             row.setOnClickListener {
                 selectedVaultId = v.id
@@ -426,7 +486,8 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun renderAudit() {
-        val items = App.from(this).session.snapshot?.items.orEmpty()
+        val app = App.from(this)
+        val items = app.session.visibleItems(app.store)
         val report = SecurityAuditReport.analyze(items.map { it.itemId to it.data })
         auditSummary.text = getString(R.string.audit_summary_fmt, report.weakIds.size, report.reusedIds.size, report.noTotpIds.size)
         auditList.removeAllViews()
@@ -457,6 +518,8 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun promptNewVault() {
+        val app = App.from(this)
+        val acct = app.store.activeAccount() ?: return
         val input = EditText(this).apply { hint = getString(R.string.vault_name_hint) }
         AlertDialog.Builder(this)
             .setTitle(R.string.new_vault)
@@ -464,7 +527,7 @@ class HomeActivity : AppCompatActivity() {
             .setPositiveButton(R.string.create) { _, _ ->
                 val name = input.text.toString().trim()
                 if (name.isNotEmpty()) {
-                    Bg.submit(work = { App.from(this).repo.createVault(name) }) { res ->
+                    Bg.submit(work = { app.repo.createVault(name, acct) }) { res ->
                         res.onSuccess { refreshUI() }
                             .onFailure { Toast.makeText(this, it.message ?: getString(R.string.error_generic), Toast.LENGTH_SHORT).show() }
                     }
@@ -479,14 +542,16 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun confirmUnlink() {
+        val acct = App.from(this).store.activeAccount() ?: return
+        confirmUnlinkAccount(acct)
+    }
+
+    private fun confirmUnlinkAccount(acct: com.maspassword.app.LinkedAccount) {
         AlertDialog.Builder(this)
             .setTitle(R.string.unlink_title)
-            .setMessage(R.string.unlink_message)
+            .setMessage("${acct.email}\n\n${getString(R.string.unlink_message)}")
             .setPositiveButton(R.string.unlink_confirm) { _, _ ->
-                Bg.submit(work = { App.from(this).repo.unlink() }) {
-                    startActivity(Intent(this, LinkActivity::class.java))
-                    finish()
-                }
+                Bg.submit(work = { App.from(this).repo.unlink(acct) }) { handleAccountChanged() }
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
@@ -499,9 +564,10 @@ class HomeActivity : AppCompatActivity() {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         return when (item.itemId) {
+            R.id.action_accounts -> { AccountSwitcher.show(this) { handleAccountChanged() }; true }
             R.id.action_refresh -> { loadItems(force = true); true }
             R.id.action_lock -> {
-                App.from(this).session.lock()
+                App.from(this).session.lockAll()
                 startActivity(Intent(this, UnlockActivity::class.java))
                 finish()
                 true

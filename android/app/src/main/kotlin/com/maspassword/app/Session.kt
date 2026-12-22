@@ -6,12 +6,15 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.SecretKey
 
 /**
- * In-memory unlocked session. Dropped completely on [lock] or process death.
+ * Multi-account in-memory unlocked sessions. Multiple accounts remain unlocked
+ * simultaneously until [lockAccount], [lockAll], or process death.
  */
 class Session {
 
     data class UnlockedVault(
         val id: String,
+        val accountId: String,
+        val accountEmail: String,
         val name: String,
         val isShared: Boolean,
     )
@@ -19,6 +22,8 @@ class Session {
     data class DecryptedItem(
         val vaultId: String,
         val vaultName: String,
+        val accountId: String,
+        val accountEmail: String,
         val itemId: String,
         val version: Int,
         val data: ItemData,
@@ -31,59 +36,101 @@ class Session {
         val loadedAtMillis: Long,
     )
 
-    @Volatile var derivedKey: SecretKey? = null; private set
-    @Volatile var privateKey: RSAPrivateKey? = null; private set
-    @Volatile var accountEmail: String? = null; private set
-    @Volatile var snapshot: Snapshot? = null
+    class AccountSession(
+        val accountId: String,
+        val email: String,
+        val derivedKey: SecretKey,
+        val privateKey: RSAPrivateKey,
+    ) {
+        @Volatile var snapshot: Snapshot? = null
+        private val vaultKeys = ConcurrentHashMap<String, SecretKey>()
+
+        fun cachedVaultKey(vaultId: String): SecretKey? = vaultKeys[vaultId]
+        fun cacheVaultKey(vaultId: String, key: SecretKey) { vaultKeys[vaultId] = key }
+        fun keyForVault(vaultId: String): SecretKey? {
+            vaultKeys[vaultId]?.let { return it }
+            val v = snapshot?.vaults?.firstOrNull { it.id == vaultId }
+            if (v != null && !v.isShared) return derivedKey
+            return null
+        }
+    }
+
+    private val accounts = ConcurrentHashMap<String, AccountSession>()
     @Volatile var backgroundedAtMillis: Long = 0L
 
-    private val vaultKeys = ConcurrentHashMap<String, SecretKey>()
+    val anyUnlocked: Boolean get() = accounts.isNotEmpty()
+    val unlockedCount: Int get() = accounts.size
+    fun unlockedIds(): Set<String> = accounts.keys.toSet()
+    fun isUnlocked(accountId: String?): Boolean = accountId != null && accounts.containsKey(accountId)
+    fun get(accountId: String?): AccountSession? = if (accountId == null) null else accounts[accountId]
 
-    val isUnlocked: Boolean get() = derivedKey != null && privateKey != null
+    fun isShowingAll(store: SecureStore): Boolean =
+        store.selectedAccountId == SecureStore.ALL_ACCOUNTS_ID && store.hasMultipleAccounts
 
-    fun unlock(derived: SecretKey, rsa: RSAPrivateKey, email: String) {
-        derivedKey = derived
-        privateKey = rsa
-        accountEmail = email
+    fun isSelectionUnlocked(store: SecureStore): Boolean =
+        if (isShowingAll(store)) anyUnlocked
+        else isUnlocked(store.activeAccount()?.id)
+
+    fun unlock(accountId: String, email: String, derived: SecretKey, rsa: RSAPrivateKey) {
+        accounts[accountId] = AccountSession(accountId, email, derived, rsa)
         backgroundedAtMillis = 0L
     }
 
-    fun cachedVaultKey(vaultId: String): SecretKey? = vaultKeys[vaultId]
+    fun visibleVaults(store: SecureStore): List<UnlockedVault> =
+        visibleSessions(store).flatMap { it.snapshot?.vaults.orEmpty() }
 
-    fun cacheVaultKey(vaultId: String, key: SecretKey) {
-        vaultKeys[vaultId] = key
-    }
+    fun visibleItems(store: SecureStore): List<DecryptedItem> =
+        visibleSessions(store).flatMap { it.snapshot?.items.orEmpty() }
+            .sortedWith(compareByDescending<DecryptedItem> { it.data.favorite }.thenBy { it.data.title.lowercase() })
 
-    fun keyForVault(vaultId: String): SecretKey? {
-        vaultKeys[vaultId]?.let { return it }
-        val vault = snapshot?.vaults?.firstOrNull { it.id == vaultId }
-        if (vault != null && !vault.isShared) return derivedKey
+    fun allUnlockedItems(): List<DecryptedItem> =
+        accounts.values.flatMap { it.snapshot?.items.orEmpty() }
+            .sortedWith(compareByDescending<DecryptedItem> { it.data.favorite }.thenBy { it.data.title.lowercase() })
+
+    fun findItem(itemId: String, accountId: String? = null): DecryptedItem? {
+        if (accountId != null) return accounts[accountId]?.snapshot?.items?.firstOrNull { it.itemId == itemId }
+        for (s in accounts.values) {
+            s.snapshot?.items?.firstOrNull { it.itemId == itemId }?.let { return it }
+        }
         return null
     }
 
-    fun findItem(itemId: String): DecryptedItem? =
-        snapshot?.items?.firstOrNull { it.itemId == itemId }
+    fun findVault(vaultId: String): UnlockedVault? {
+        for (s in accounts.values) {
+            s.snapshot?.vaults?.firstOrNull { it.id == vaultId }?.let { return it }
+        }
+        return null
+    }
 
-    fun defaultPersonalVault(): UnlockedVault? =
-        snapshot?.vaults?.firstOrNull { !it.isShared } ?: snapshot?.vaults?.firstOrNull()
+    fun defaultPersonalVault(store: SecureStore): UnlockedVault? {
+        val vaults = visibleVaults(store).ifEmpty { accounts.values.flatMap { it.snapshot?.vaults.orEmpty() } }
+        return vaults.firstOrNull { !it.isShared } ?: vaults.firstOrNull()
+    }
+
+    private fun visibleSessions(store: SecureStore): List<AccountSession> {
+        if (isShowingAll(store)) return store.loadAccounts().mapNotNull { accounts[it.id] }
+        val active = store.activeAccount() ?: return emptyList()
+        return listOfNotNull(accounts[active.id])
+    }
 
     fun checkAutoLock(autoLockMinutes: Int): Boolean {
-        if (!isUnlocked || autoLockMinutes <= 0) return false
+        if (!anyUnlocked || autoLockMinutes <= 0) return false
         val since = backgroundedAtMillis
         if (since <= 0L) return false
         if (System.currentTimeMillis() - since >= autoLockMinutes * 60_000L) {
-            lock()
+            lockAll()
             return true
         }
         return false
     }
 
-    fun lock() {
-        derivedKey = null
-        privateKey = null
-        accountEmail = null
-        snapshot = null
-        vaultKeys.clear()
+    fun lockAccount(accountId: String) {
+        accounts.remove(accountId)
+        if (accounts.isEmpty()) backgroundedAtMillis = 0L
+    }
+
+    fun lockAll() {
+        accounts.clear()
         backgroundedAtMillis = 0L
     }
 }

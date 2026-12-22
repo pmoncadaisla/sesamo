@@ -1,8 +1,8 @@
 import Foundation
 
-/// Offline ciphertext-only vault cache written after every sync and shared with
-/// the AutoFill extension through the App Group container (when entitled),
-/// falling back cleanly to Application Support on unsigned macOS builds.
+/// Offline ciphertext-only vault cache per linked account.
+/// Uses the App Group container when entitled, falling back cleanly to
+/// Application Support on unsigned macOS builds.
 struct VaultCache: Codable, Equatable, Sendable {
     struct CachedVault: Codable, Equatable, Sendable {
         var id: String
@@ -27,7 +27,11 @@ struct VaultCache: Codable, Equatable, Sendable {
 
 enum SharedCache {
 
-    static var fileName = "vault-cache.json"
+    private static let legacyFileName = "vault-cache.json"
+
+    private static func fileName(for storageKey: String) -> String {
+        "vault-cache-\(storageKey).json"
+    }
 
     private static func groupContainerURL() -> URL? {
         guard MPConstants.hasAppGroupEntitlement else { return nil }
@@ -41,37 +45,64 @@ enum SharedCache {
         return base.appendingPathComponent("com.maspassword.sesamo", isDirectory: true)
     }
 
-    private static func candidateURLs() -> [URL] {
-        [groupContainerURL(), fallbackContainerURL()].compactMap { $0?.appendingPathComponent(fileName) }
+    private static func containerDirs() -> [URL] {
+        [groupContainerURL(), fallbackContainerURL()].compactMap { $0 }
     }
 
-    static func load() -> VaultCache? {
+    static func load(forAccountKey storageKey: String, expectedEmail: String? = nil) -> VaultCache? {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        for url in candidateURLs() {
+        let name = fileName(for: storageKey)
+        for dir in containerDirs() {
+            let url = dir.appendingPathComponent(name)
             if let data = try? Data(contentsOf: url),
                let cache = try? decoder.decode(VaultCache.self, from: data) {
+                return cache
+            }
+        }
+        // Seamless one-time read from legacy single-account `vault-cache.json`.
+        for dir in containerDirs() {
+            let legacy = dir.appendingPathComponent(legacyFileName)
+            if let data = try? Data(contentsOf: legacy),
+               let cache = try? decoder.decode(VaultCache.self, from: data) {
+                if let expectedEmail, !expectedEmail.isEmpty,
+                   cache.email.lowercased() != expectedEmail.lowercased() {
+                    continue
+                }
                 return cache
             }
         }
         return nil
     }
 
-    static func save(_ cache: VaultCache) throws {
+    static func save(_ cache: VaultCache, forAccountKey storageKey: String) throws {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         let data = try encoder.encode(cache)
+        let name = fileName(for: storageKey)
 
         var lastError: Error = CocoaError(.fileNoSuchFile)
-        for url in candidateURLs() {
+        for dir in containerDirs() {
+            let url = dir.appendingPathComponent(name)
             do {
-                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 #if os(iOS)
                 try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                 #else
                 try data.write(to: url, options: [.atomic])
                 try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
                 #endif
+                // Remove legacy file once migrated to per-account cache.
+                let legacy = dir.appendingPathComponent(legacyFileName)
+                if FileManager.default.fileExists(atPath: legacy.path),
+                   let old = try? Data(contentsOf: legacy) {
+                    let dec = JSONDecoder()
+                    dec.dateDecodingStrategy = .iso8601
+                    if let parsed = try? dec.decode(VaultCache.self, from: old),
+                       parsed.email.lowercased() == cache.email.lowercased() {
+                        try? FileManager.default.removeItem(at: legacy)
+                    }
+                }
                 return
             } catch {
                 lastError = error
@@ -80,9 +111,10 @@ enum SharedCache {
         throw lastError
     }
 
-    static func clear() {
-        for url in candidateURLs() {
-            try? FileManager.default.removeItem(at: url)
+    static func clear(forAccountKey storageKey: String) {
+        let name = fileName(for: storageKey)
+        for dir in containerDirs() {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
         }
     }
 }

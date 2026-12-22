@@ -21,10 +21,11 @@ struct RootView: View {
     @EnvironmentObject private var appState: AppState
 
     var body: some View {
+        let _ = appState.revision
         ZStack {
             switch appState.phase {
             case .unlinked:
-                IOSLinkView()
+                IOSLinkView(isModal: false)
             case .locked:
                 UnlockSharedView()
             case .unlocked:
@@ -41,6 +42,11 @@ struct RootView: View {
                 }
                 .transition(.opacity)
             }
+        }
+        .sheet(isPresented: $appState.showAddAccountSheet) {
+            IOSLinkView(isModal: true)
+                .environmentObject(appState)
+                .tint(SesamoTheme.accent)
         }
         .overlay(alignment: .bottom) {
             ToastOverlay(message: appState.toastMessage)

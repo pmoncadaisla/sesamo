@@ -12,6 +12,7 @@ class ItemAdapter(
     private val onClick: (Session.DecryptedItem) -> Unit,
 ) : RecyclerView.Adapter<ItemAdapter.Holder>() {
 
+    var showAccountEmail: Boolean = false
     private var all: List<Session.DecryptedItem> = emptyList()
     private var shown: List<Session.DecryptedItem> = emptyList()
     private var query: String = ""
@@ -59,7 +60,7 @@ class ItemAdapter(
                 if (d.hasPasskey) append("  [PK]")
             }
             title.text = name + badges
-            val sub = listOf(d.subtitle, item.vaultName).filter { it.isNotBlank() }
+            val sub = listOf(d.subtitle, item.vaultName, if (showAccountEmail) item.accountEmail else "").filter { it.isNotBlank() }
             subtitle.text = sub.joinToString("  ·  ")
             subtitle.visibility = if (subtitle.text.isBlank()) View.GONE else View.VISIBLE
             favorite.visibility = if (d.favorite) View.VISIBLE else View.GONE

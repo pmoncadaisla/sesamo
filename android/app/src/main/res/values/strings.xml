@@ -139,4 +139,13 @@
     <string name="error_encryption_not_setup">This account has no encryption keys yet — sign in to the web vault once first.</string>
     <string name="error_token_rejected">The server rejected this device token (revoked or invalid).</string>
     <string name="error_token_revoked">This device was revoked. Sign in again to re-link.</string>
+
+    <string name="acct_connected">Connected accounts</string>
+    <string name="acct_switch_title">Switch account</string>
+    <string name="acct_switch_btn">Switch account</string>
+    <string name="acct_all_fmt">All accounts (%1$d)</string>
+    <string name="acct_add">+ Add account…</string>
+    <string name="acct_lock_all">Lock all accounts</string>
+    <string name="acct_open">Unlocked</string>
+    <string name="acct_locked">Locked</string>
 </resources>

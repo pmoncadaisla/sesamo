@@ -16,10 +16,13 @@ enum SidebarFilter: Hashable, Sendable {
     case audit
 }
 
-/// Central app state shared between the native iOS and macOS apps.
-/// All PBKDF2 / AES-GCM / RSA work runs off the main actor so the UI stays fluid.
+/// Multi-account central state shared between the native iOS and macOS apps.
+/// Multiple accounts stay linked AND unlocked simultaneously in `sessions`;
+/// switching accounts is instant and never locks the others.
 @MainActor
 final class AppState: ObservableObject {
+
+    static let allAccountsId = "__all__"
 
     enum Phase: Equatable {
         case unlinked
@@ -27,14 +30,14 @@ final class AppState: ObservableObject {
         case unlocked
     }
 
-    @Published private(set) var phase: Phase = .unlinked
-    @Published private(set) var account: LinkedAccount?
-    @Published private(set) var session: UnlockedSession?
+    @Published private(set) var accounts: [LinkedAccount] = []
+    @Published private(set) var selectedAccountId: String?
+    @Published private(set) var sessions: [String: UnlockedSession] = [:]
+    @Published var showAddAccountSheet = false
     @Published private(set) var syncing = false
     @Published var lastSyncError: String?
     @Published var toastMessage: String?
     @Published var biometricallyCovered = false
-    @Published var biometricUnlockEnabled: Bool = false
     @Published var autoLockMinutes: Int = MPConstants.defaultAutoLockMinutes
     @Published var autoCopyTotp: Bool = true
     @Published private(set) var revision: Int = 0
@@ -44,19 +47,121 @@ final class AppState: ObservableObject {
     private var toastTask: Task<Void, Never>?
     private var backgroundedAt: Date?
 
-    var hasBiometricKey: Bool { KeychainStore.hasBiometricKey() }
+    var hasMultipleAccounts: Bool { accounts.count > 1 }
+    var hasMultipleServers: Bool { Set(accounts.map { $0.serverUrl.lowercased() }).count > 1 }
+
+    var isShowingAllAccounts: Bool {
+        selectedAccountId == Self.allAccountsId && accounts.count > 1
+    }
+
+    /// Currently focused account (or the first unlocked/linked account when viewing All Accounts).
+    var account: LinkedAccount? {
+        if let id = selectedAccountId, id != Self.allAccountsId,
+           let match = accounts.first(where: { $0.id == id }) {
+            return match
+        }
+        return accounts.first(where: { sessions[$0.id] != nil }) ?? accounts.first
+    }
+
+    /// Active account's unlocked session (nil if locked or viewing All Accounts).
+    var session: UnlockedSession? {
+        guard !isShowingAllAccounts, let id = selectedAccountId else { return nil }
+        return sessions[id]
+    }
+
+    var unlockedCount: Int { sessions.count }
+    var anyUnlocked: Bool { !sessions.isEmpty }
+    func isUnlocked(_ accountId: String) -> Bool { sessions[accountId] != nil }
+    func account(for id: String) -> LinkedAccount? { accounts.first { $0.id == id } }
+
+    var phase: Phase {
+        if accounts.isEmpty { return .unlinked }
+        if isShowingAllAccounts { return sessions.isEmpty ? .locked : .unlocked }
+        if let id = selectedAccountId, sessions[id] != nil { return .unlocked }
+        return .locked
+    }
+
+    /// Sessions currently visible according to the account switcher.
+    private var visibleSessions: [UnlockedSession] {
+        if isShowingAllAccounts {
+            return accounts.compactMap { sessions[$0.id] }
+        }
+        if let s = session { return [s] }
+        return []
+    }
+
+    var allUnlockedVaults: [UnlockedVault] {
+        accounts.compactMap { sessions[$0.id] }.flatMap(\.vaults)
+    }
+
+    var visibleVaults: [UnlockedVault] {
+        visibleSessions.flatMap(\.vaults)
+    }
+
+    var visibleItems: [DecryptedItem] {
+        visibleSessions.flatMap(\.allItems).sorted(by: UnlockedSession.itemSort)
+    }
+
+    func findItem(id: String) -> DecryptedItem? {
+        for s in sessions.values {
+            if let found = s.item(withId: id) { return found }
+        }
+        return nil
+    }
+
+    func vaultName(_ vaultId: String) -> String {
+        for s in sessions.values {
+            let n = s.vaultName(vaultId)
+            if !n.isEmpty { return n }
+        }
+        return ""
+    }
+
+    func items(inVault vaultId: String) -> [DecryptedItem] {
+        for s in sessions.values {
+            if s.vaults.contains(where: { $0.id == vaultId }) {
+                return s.items(inVault: vaultId)
+            }
+        }
+        return []
+    }
+
+    func securityAudit() -> SecurityAuditReport {
+        SecurityAuditReport.analyze(items: visibleItems.map { ($0.id, $0.data) })
+    }
+
     var canUseBiometrics: Bool { KeychainStore.canUseBiometricKeyStorage() }
 
+    func hasBiometricKey(for acct: LinkedAccount?) -> Bool {
+        guard let acct else { return false }
+        return KeychainStore.hasBiometricKey(forAccountKey: acct.storageKey)
+    }
+
     init() {
-        account = KeychainStore.loadAccount()
-        biometricUnlockEnabled = defaults.bool(forKey: MPConstants.biometricUnlockKey)
+        accounts = KeychainStore.loadAccounts()
         if defaults.object(forKey: MPConstants.autoLockMinutesKey) != nil {
             autoLockMinutes = defaults.integer(forKey: MPConstants.autoLockMinutesKey)
         }
         if defaults.object(forKey: MPConstants.autoCopyTotpKey) != nil {
             autoCopyTotp = defaults.bool(forKey: MPConstants.autoCopyTotpKey)
         }
-        phase = account == nil ? .unlinked : .locked
+        let saved = defaults.string(forKey: MPConstants.selectedAccountKey)
+        if let saved, (saved == Self.allAccountsId && accounts.count > 1) || accounts.contains(where: { $0.id == saved }) {
+            selectedAccountId = saved
+        } else {
+            selectedAccountId = accounts.first?.id
+        }
+    }
+
+    // MARK: - Switching
+
+    func switchAccount(to id: String) {
+        guard id == Self.allAccountsId || accounts.contains(where: { $0.id == id }) else { return }
+        selectedAccountId = id
+        defaults.set(id, forKey: MPConstants.selectedAccountKey)
+        lastSyncError = nil
+        revision += 1
+        touchActivity()
     }
 
     // MARK: - Linking & SSO
@@ -71,8 +176,6 @@ final class AppState: ObservableObject {
         #endif
     }
 
-    /// Exchange a short-lived SSO JWT for a revocable `mpd_...` device token,
-    /// then verify the master password and persist the link.
     func completeSSOLink(serverUrl: String, ssoJwt: String, masterPassword: String) async throws {
         let cleanUrl = Self.normalizeServerUrl(serverUrl)
         guard let jwtClient = ApiClient(serverUrl: cleanUrl, token: ssoJwt) else {
@@ -82,7 +185,6 @@ final class AppState: ObservableObject {
         guard sessionInfo.encryptionSetup, !sessionInfo.encryptedPrivateKey.isEmpty else {
             throw VaultUnlocker.UnlockError.encryptionNotSetUp
         }
-        // Verify master password BEFORE minting a permanent device token.
         let derivedKey = try await Task.detached(priority: .userInitiated) {
             try VaultCrypto.deriveKey(masterPassword: masterPassword, email: sessionInfo.email)
         }.value
@@ -91,12 +193,10 @@ final class AppState: ObservableObject {
         } catch CryptoError.decryptionFailed {
             throw VaultUnlocker.UnlockError.wrongMasterPassword
         }
-
         let created = try await jwtClient.createDevice(name: String(Self.defaultDeviceName().prefix(60)))
         try await finishLink(serverUrl: cleanUrl, token: created.token, deviceId: created.id, derivedKey: derivedKey, sessionInfo: sessionInfo)
     }
 
-    /// Pair with a QR payload or raw `mpd_...` device token + master password.
     func link(payload: LinkPayload, masterPassword: String) async throws {
         let cleanUrl = Self.normalizeServerUrl(payload.serverUrl)
         guard let client = ApiClient(serverUrl: cleanUrl, token: payload.token) else {
@@ -109,7 +209,6 @@ final class AppState: ObservableObject {
         let derivedKey = try await Task.detached(priority: .userInitiated) {
             try VaultCrypto.deriveKey(masterPassword: masterPassword, email: sessionInfo.email)
         }.value
-        // Verify the master password BEFORE downloading every vault.
         do {
             _ = try RsaKeys.decryptPrivateKey(derivedKey: derivedKey, encryptedPrivateKey: sessionInfo.encryptedPrivateKey)
         } catch CryptoError.decryptionFailed {
@@ -128,10 +227,6 @@ final class AppState: ObservableObject {
         guard let client = ApiClient(serverUrl: serverUrl, token: token) else {
             throw ApiClientError.invalidResponse
         }
-        let cache = try await Self.buildCache(client: client, email: sessionInfo.email, encryptedPrivateKey: sessionInfo.encryptedPrivateKey)
-        let unlocked = try await Task.detached(priority: .userInitiated) {
-            try VaultUnlocker.unlock(cache: cache, derivedKey: derivedKey)
-        }.value
         let linkedAccount = LinkedAccount(
             serverUrl: serverUrl,
             email: sessionInfo.email,
@@ -140,17 +235,22 @@ final class AppState: ObservableObject {
             displayName: sessionInfo.displayName,
             linkedAt: Date()
         )
-        // Save cache first so a filesystem failure never leaves a half-linked keychain item.
-        try SharedCache.save(cache)
-        try KeychainStore.saveAccount(linkedAccount)
+        let cache = try await Self.buildCache(client: client, email: sessionInfo.email, encryptedPrivateKey: sessionInfo.encryptedPrivateKey)
+        let acctId = linkedAccount.id
+        let unlocked = try await Task.detached(priority: .userInitiated) {
+            try VaultUnlocker.unlock(accountId: acctId, cache: cache, derivedKey: derivedKey)
+        }.value
 
-        account = linkedAccount
-        session = unlocked
-        phase = .unlocked
+        try SharedCache.save(cache, forAccountKey: linkedAccount.storageKey)
+        accounts = try KeychainStore.upsertAccount(linkedAccount)
+        sessions[acctId]?.wipe()
+        sessions[acctId] = unlocked
+        selectedAccountId = acctId
+        defaults.set(acctId, forKey: MPConstants.selectedAccountKey)
+        showAddAccountSheet = false
         revision += 1
         resetAutoLockTimer()
-        let rows = unlocked.credentialIdentityRows()
-        Task { await CredentialIdentityUpdater.replaceAll(with: rows) }
+        refreshCredentialIdentities()
     }
 
     static func normalizeServerUrl(_ raw: String) -> String {
@@ -165,15 +265,15 @@ final class AppState: ObservableObject {
 
     // MARK: - Unlock / Lock
 
-    func unlock(masterPassword: String) async throws {
-        let cache: VaultCache
+    func unlock(account target: LinkedAccount? = nil, masterPassword: String) async throws {
+        guard let acct = target ?? account else { throw VaultUnlocker.UnlockError.noCache }
         let unlocked: UnlockedSession
-        if let local = SharedCache.load() {
-            cache = local
+        if let local = SharedCache.load(forAccountKey: acct.storageKey, expectedEmail: acct.email) {
+            let acctId = acct.id
             unlocked = try await Task.detached(priority: .userInitiated) {
-                try VaultUnlocker.unlock(cache: cache, masterPassword: masterPassword)
+                try VaultUnlocker.unlock(accountId: acctId, cache: local, masterPassword: masterPassword)
             }.value
-        } else if let account, let client = ApiClient(account: account) {
+        } else if let client = ApiClient(account: acct) {
             let info = try await client.fetchSession()
             guard info.encryptionSetup, !info.encryptedPrivateKey.isEmpty else {
                 throw VaultUnlocker.UnlockError.encryptionNotSetUp
@@ -186,50 +286,56 @@ final class AppState: ObservableObject {
             } catch CryptoError.decryptionFailed {
                 throw VaultUnlocker.UnlockError.wrongMasterPassword
             }
-            cache = try await Self.buildCache(client: client, email: info.email, encryptedPrivateKey: info.encryptedPrivateKey)
-            try SharedCache.save(cache)
+            let cache = try await Self.buildCache(client: client, email: info.email, encryptedPrivateKey: info.encryptedPrivateKey)
+            try SharedCache.save(cache, forAccountKey: acct.storageKey)
+            let acctId = acct.id
             unlocked = try await Task.detached(priority: .userInitiated) {
-                try VaultUnlocker.unlock(cache: cache, derivedKey: derived)
+                try VaultUnlocker.unlock(accountId: acctId, cache: cache, derivedKey: derived)
             }.value
         } else {
             throw VaultUnlocker.UnlockError.noCache
         }
         activateSession(unlocked)
-        Task { await self.sync() }
+        Task { await self.syncAccount(acct) }
     }
 
-    func unlockWithBiometrics() async throws {
-        guard let cache = SharedCache.load() else { throw VaultUnlocker.UnlockError.noCache }
-        let reason = L10n.s("Desbloquear tus bóvedas de Sésamo", "Unlock your Sésamo vaults")
-        let derivedKey = try await KeychainStore.loadBiometricKey(reason: reason)
+    func unlockWithBiometrics(account target: LinkedAccount? = nil) async throws {
+        guard let acct = target ?? account,
+              let cache = SharedCache.load(forAccountKey: acct.storageKey, expectedEmail: acct.email) else {
+            throw VaultUnlocker.UnlockError.noCache
+        }
+        let reason = L10n.s("Desbloquear \(acct.email)", "Unlock \(acct.email)")
+        let derivedKey = try await KeychainStore.loadBiometricKey(forAccountKey: acct.storageKey, reason: reason)
+        let acctId = acct.id
         let unlocked = try await Task.detached(priority: .userInitiated) {
-            try VaultUnlocker.unlock(cache: cache, derivedKey: derivedKey)
+            try VaultUnlocker.unlock(accountId: acctId, cache: cache, derivedKey: derivedKey)
         }.value
         activateSession(unlocked)
-        Task { await self.sync() }
+        Task { await self.syncAccount(acct) }
     }
 
     private func activateSession(_ unlocked: UnlockedSession) {
-        session = unlocked
-        phase = .unlocked
+        sessions[unlocked.accountId]?.wipe()
+        sessions[unlocked.accountId] = unlocked
+        if selectedAccountId == nil || (selectedAccountId != Self.allAccountsId && selectedAccountId != unlocked.accountId) {
+            selectedAccountId = unlocked.accountId
+            defaults.set(unlocked.accountId, forKey: MPConstants.selectedAccountKey)
+        }
         biometricallyCovered = false
         revision += 1
         resetAutoLockTimer()
-        let rows = unlocked.credentialIdentityRows()
-        Task { await CredentialIdentityUpdater.replaceAll(with: rows) }
+        refreshCredentialIdentities()
     }
 
-    func setBiometricUnlock(_ enabled: Bool) throws {
+    func setBiometricUnlock(_ enabled: Bool, for target: LinkedAccount? = nil) throws {
+        guard let acct = target ?? account else { return }
         if enabled {
-            guard let session else { return }
-            try KeychainStore.saveBiometricKey(session.derivedKey)
-            defaults.set(true, forKey: MPConstants.biometricUnlockKey)
-            biometricUnlockEnabled = true
+            guard let s = sessions[acct.id] else { return }
+            try KeychainStore.saveBiometricKey(s.derivedKey, forAccountKey: acct.storageKey)
         } else {
-            KeychainStore.deleteBiometricKey()
-            defaults.set(false, forKey: MPConstants.biometricUnlockKey)
-            biometricUnlockEnabled = false
+            KeychainStore.deleteBiometricKey(forAccountKey: acct.storageKey)
         }
+        revision += 1
     }
 
     func setAutoLockMinutes(_ minutes: Int) {
@@ -244,95 +350,124 @@ final class AppState: ObservableObject {
     }
 
     func touchActivity() {
-        if phase == .unlocked { resetAutoLockTimer() }
+        if anyUnlocked { resetAutoLockTimer() }
     }
 
     private func resetAutoLockTimer() {
         autoLockTask?.cancel()
-        guard phase == .unlocked, autoLockMinutes > 0 else { return }
+        guard anyUnlocked, autoLockMinutes > 0 else { return }
         let seconds = UInt64(autoLockMinutes) * 60
         autoLockTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
             guard !Task.isCancelled else { return }
-            self?.lock()
+            self?.lockAll()
         }
     }
 
-    func lock() {
+    func lock(accountId: String) {
+        sessions[accountId]?.wipe()
+        sessions.removeValue(forKey: accountId)
+        if sessions.isEmpty {
+            autoLockTask?.cancel()
+            biometricallyCovered = false
+        }
+        revision += 1
+    }
+
+    func lockAll() {
         autoLockTask?.cancel()
-        session?.wipe()
-        session = nil
+        for s in sessions.values { s.wipe() }
+        sessions.removeAll()
         biometricallyCovered = false
         revision += 1
-        if phase == .unlocked { phase = .locked }
     }
 
-    func unlink() async {
-        if let account, let deviceId = account.deviceId, let client = ApiClient(account: account) {
+    func lock() { lockAll() }
+
+    func unlink(account target: LinkedAccount? = nil) async {
+        guard let acct = target ?? account else { return }
+        if let deviceId = acct.deviceId, let client = ApiClient(account: acct) {
             try? await client.revokeDevice(id: deviceId)
         }
-        autoLockTask?.cancel()
-        KeychainStore.deleteAccount()
-        KeychainStore.deleteBiometricKey()
-        defaults.set(false, forKey: MPConstants.biometricUnlockKey)
-        SharedCache.clear()
-        await CredentialIdentityUpdater.removeAll()
-        session?.wipe()
-        session = nil
-        account = nil
-        biometricUnlockEnabled = false
-        biometricallyCovered = false
+        sessions[acct.id]?.wipe()
+        sessions.removeValue(forKey: acct.id)
+        KeychainStore.deleteBiometricKey(forAccountKey: acct.storageKey)
+        SharedCache.clear(forAccountKey: acct.storageKey)
+        accounts = KeychainStore.deleteAccount(id: acct.id)
+
+        if accounts.isEmpty {
+            autoLockTask?.cancel()
+            selectedAccountId = nil
+            defaults.removeObject(forKey: MPConstants.selectedAccountKey)
+            await CredentialIdentityUpdater.removeAll()
+        } else {
+            if selectedAccountId == acct.id || (selectedAccountId == Self.allAccountsId && accounts.count == 1) {
+                selectedAccountId = accounts.first(where: { sessions[$0.id] != nil })?.id ?? accounts.first?.id
+                defaults.set(selectedAccountId, forKey: MPConstants.selectedAccountKey)
+            }
+            refreshCredentialIdentities()
+        }
         lastSyncError = nil
-        phase = .unlinked
         revision += 1
     }
 
     // MARK: - Sync & CRUD
 
     func sync() async {
-        guard phase == .unlocked, let session, let account,
-              let client = ApiClient(account: account) else { return }
+        let targets = accounts.filter { sessions[$0.id] != nil }
+        guard !targets.isEmpty else { return }
         syncing = true
         defer { syncing = false }
+        lastSyncError = nil
+        for acct in targets {
+            await syncAccount(acct)
+        }
+        refreshCredentialIdentities()
+    }
+
+    private func syncAccount(_ acct: LinkedAccount) async {
+        guard let s = sessions[acct.id], let client = ApiClient(account: acct) else { return }
         do {
             let info = try await client.fetchSession()
             let keyBlob = info.encryptedPrivateKey.isEmpty
-                ? (SharedCache.load()?.encryptedPrivateKey ?? "")
+                ? (SharedCache.load(forAccountKey: acct.storageKey, expectedEmail: acct.email)?.encryptedPrivateKey ?? "")
                 : info.encryptedPrivateKey
             let cache = try await Self.buildCache(client: client, email: info.email, encryptedPrivateKey: keyBlob)
-            try SharedCache.save(cache)
-            session.applyCache(cache)
-            lastSyncError = nil
+            try SharedCache.save(cache, forAccountKey: acct.storageKey)
+            s.applyCache(cache)
             revision += 1
-            await CredentialIdentityUpdater.replaceAll(with: session.credentialIdentityRows())
         } catch ApiClientError.unauthorized {
-            await unlink()
+            await unlink(account: acct)
         } catch {
-            lastSyncError = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+            lastSyncError = "\(acct.email): \((error as? LocalizedError)?.errorDescription ?? "\(error)")"
         }
     }
 
     @discardableResult
     func createItem(vaultId: String, data: ItemData) async throws -> DecryptedItem {
-        guard let session, let account, let client = ApiClient(account: account),
-              let key = session.key(forVault: vaultId) else {
+        guard let s = sessions.values.first(where: { $0.vaults.contains(where: { $0.id == vaultId }) }),
+              let acct = account(for: s.accountId),
+              let client = ApiClient(account: acct),
+              let key = s.key(forVault: vaultId) else {
             throw ApiClientError.invalidResponse
         }
         let json = try data.toJson()
         let encrypted = try VaultCrypto.encrypt(key: key, plaintext: json)
         let created = try await client.createItem(vaultId: vaultId, dataEncrypted: encrypted)
-        try mutateCache { cache in
+        try mutateCache(for: acct) { cache in
             cache.items.append(.init(id: created.id, vaultId: vaultId, dataEncrypted: encrypted, version: created.version))
         }
         touchActivity()
         showToast(L10n.s("Elemento guardado", "Item saved"))
-        return session.item(withId: created.id) ?? DecryptedItem(id: created.id, vaultId: vaultId, version: created.version, data: data)
+        return s.item(withId: created.id) ?? DecryptedItem(id: created.id, vaultId: vaultId, accountId: acct.id, accountEmail: acct.email, version: created.version, data: data)
     }
 
     @discardableResult
     func updateItem(_ existing: DecryptedItem, data: ItemData) async throws -> DecryptedItem {
-        guard let session, let account, let client = ApiClient(account: account),
-              let key = session.key(forVault: existing.vaultId) else {
+        guard let s = sessions[existing.accountId],
+              let acct = account(for: existing.accountId),
+              let client = ApiClient(account: acct),
+              let key = s.key(forVault: existing.vaultId) else {
             throw ApiClientError.invalidResponse
         }
         let json = try data.toJson(previousPassword: existing.data.password)
@@ -341,13 +476,13 @@ final class AppState: ObservableObject {
             vaultId: existing.vaultId, itemId: existing.id,
             dataEncrypted: encrypted, version: existing.version
         )
-        try mutateCache { cache in
+        try mutateCache(for: acct) { cache in
             if let idx = cache.items.firstIndex(where: { $0.id == existing.id }) {
                 cache.items[idx] = .init(id: existing.id, vaultId: existing.vaultId, dataEncrypted: encrypted, version: updated.version)
             }
         }
         touchActivity()
-        return session.item(withId: existing.id) ?? existing
+        return s.item(withId: existing.id) ?? existing
     }
 
     func toggleFavorite(_ item: DecryptedItem) async {
@@ -357,9 +492,11 @@ final class AppState: ObservableObject {
     }
 
     func deleteItem(_ item: DecryptedItem) async throws {
-        guard let account, let client = ApiClient(account: account) else { throw ApiClientError.invalidResponse }
+        guard let acct = account(for: item.accountId), let client = ApiClient(account: acct) else {
+            throw ApiClientError.invalidResponse
+        }
         try await client.deleteItem(vaultId: item.vaultId, itemId: item.id)
-        try mutateCache { cache in
+        try mutateCache(for: acct) { cache in
             cache.items.removeAll { $0.id == item.id }
         }
         touchActivity()
@@ -367,24 +504,28 @@ final class AppState: ObservableObject {
     }
 
     @discardableResult
-    func createVault(name: String) async throws -> UnlockedVault {
-        guard let session, let account, let client = ApiClient(account: account) else {
+    func createVault(name: String, for target: LinkedAccount? = nil) async throws -> UnlockedVault {
+        guard let acct = target ?? account,
+              let s = sessions[acct.id],
+              let client = ApiClient(account: acct) else {
             throw ApiClientError.invalidResponse
         }
-        let encrypted = try VaultCrypto.encrypt(key: session.derivedKey, plaintext: name)
+        let encrypted = try VaultCrypto.encrypt(key: s.derivedKey, plaintext: name)
         let created = try await client.createVault(nameEncrypted: encrypted)
-        try mutateCache { cache in
+        try mutateCache(for: acct) { cache in
             cache.vaults.append(.init(id: created.id, nameEncrypted: encrypted, teamId: nil, encryptedVaultKey: nil))
         }
         touchActivity()
         showToast(L10n.s("Bóveda creada", "Vault created"))
-        return session.vaults.first(where: { $0.id == created.id }) ?? UnlockedVault(id: created.id, name: name, isShared: false)
+        return s.vaults.first(where: { $0.id == created.id }) ?? UnlockedVault(id: created.id, accountId: acct.id, accountEmail: acct.email, name: name, isShared: false)
     }
 
     func deleteVault(_ vault: UnlockedVault) async throws {
-        guard let account, let client = ApiClient(account: account) else { throw ApiClientError.invalidResponse }
+        guard let acct = account(for: vault.accountId), let client = ApiClient(account: acct) else {
+            throw ApiClientError.invalidResponse
+        }
         try await client.deleteVault(id: vault.id)
-        try mutateCache { cache in
+        try mutateCache(for: acct) { cache in
             cache.vaults.removeAll { $0.id == vault.id }
             cache.items.removeAll { $0.vaultId == vault.id }
         }
@@ -393,7 +534,7 @@ final class AppState: ObservableObject {
     }
 
     func reportAudit(action: String, item: DecryptedItem, field: String? = nil) {
-        guard let account, let client = ApiClient(account: account) else { return }
+        guard let acct = account(for: item.accountId), let client = ApiClient(account: acct) else { return }
         Task { await client.reportAudit(action: action, vaultId: item.vaultId, itemId: item.id, field: field) }
     }
 
@@ -422,30 +563,35 @@ final class AppState: ObservableObject {
     }
 
     func filteredItems(filter: SidebarFilter, query: String) -> [DecryptedItem] {
-        guard let session else { return [] }
         let base: [DecryptedItem]
         switch filter {
-        case .all: base = session.allItems
-        case .favorites: base = session.allItems.filter { $0.data.favorite }
-        case .type(let t): base = session.allItems.filter { $0.data.type == t }
-        case .passkeys: base = session.allItems.filter { $0.data.hasPasskey }
-        case .vault(let id): base = session.items(inVault: id)
+        case .all: base = visibleItems
+        case .favorites: base = visibleItems.filter { $0.data.favorite }
+        case .type(let t): base = visibleItems.filter { $0.data.type == t }
+        case .passkeys: base = visibleItems.filter { $0.data.hasPasskey }
+        case .vault(let id): base = items(inVault: id)
         case .generator, .audit: return []
         }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return base }
-        return base.filter { $0.data.matchesQuery(q) }
+        let ql = q.lowercased()
+        return base.filter { $0.data.matchesQuery(q) || $0.accountEmail.lowercased().contains(ql) }
     }
 
-    private func mutateCache(_ body: (inout VaultCache) -> Void) throws {
-        guard var cache = SharedCache.load(), let session else { return }
+    private func refreshCredentialIdentities() {
+        let rows = sessions.values.flatMap { $0.credentialIdentityRows() }
+        Task { await CredentialIdentityUpdater.replaceAll(with: rows) }
+    }
+
+    private func mutateCache(for acct: LinkedAccount, _ body: (inout VaultCache) -> Void) throws {
+        guard var cache = SharedCache.load(forAccountKey: acct.storageKey, expectedEmail: acct.email),
+              let s = sessions[acct.id] else { return }
         body(&cache)
         cache.fetchedAt = Date()
-        try SharedCache.save(cache)
-        session.applyCache(cache)
+        try SharedCache.save(cache, forAccountKey: acct.storageKey)
+        s.applyCache(cache)
         revision += 1
-        let rows = session.credentialIdentityRows()
-        Task { await CredentialIdentityUpdater.replaceAll(with: rows) }
+        refreshCredentialIdentities()
     }
 
     private static func buildCache(client: ApiClient, email: String, encryptedPrivateKey: String) async throws -> VaultCache {
@@ -467,10 +613,8 @@ final class AppState: ObservableObject {
         return VaultCache(fetchedAt: Date(), email: email, encryptedPrivateKey: encryptedPrivateKey, vaults: cachedVaults, items: cachedItems)
     }
 
-    // MARK: - Scene phase (privacy curtain + elapsed auto-lock)
-
     func handleScenePhase(_ scenePhase: ScenePhase) {
-        guard phase == .unlocked else { return }
+        guard anyUnlocked else { return }
         switch scenePhase {
         case .background:
             backgroundedAt = Date()
@@ -481,7 +625,7 @@ final class AppState: ObservableObject {
             if let since = backgroundedAt, autoLockMinutes > 0,
                Date().timeIntervalSince(since) >= TimeInterval(autoLockMinutes * 60) {
                 backgroundedAt = nil
-                lock()
+                lockAll()
                 return
             }
             backgroundedAt = nil

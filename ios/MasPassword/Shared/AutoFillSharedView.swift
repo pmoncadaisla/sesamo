@@ -1,7 +1,8 @@
 import SwiftUI
 import MasPasswordCore
 
-/// Cross-platform SwiftUI interface for the iOS and macOS AutoFill extensions.
+/// Cross-platform SwiftUI interface for the iOS and macOS AutoFill extensions,
+/// with multi-account switcher support.
 struct AutoFillSharedView: View {
     @ObservedObject var model: AutoFillModel
     @State private var masterPassword = ""
@@ -18,12 +19,37 @@ struct AutoFillSharedView: View {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(L10n.s("Cancelar", "Cancel")) { model.cancel() }
                     }
+                    if model.hasMultipleAccounts && (model.phase == .locked || model.phase == .unlocked) {
+                        ToolbarItem(placement: .confirmationAction) {
+                            accountMenu
+                        }
+                    }
                 }
         }
         .tint(SesamoTheme.accent)
         #if os(macOS)
         .frame(minWidth: 380, minHeight: 420)
         #endif
+    }
+
+    private var accountMenu: some View {
+        Menu {
+            ForEach(model.accounts) { acct in
+                let isOpen = model.unlockedIds.contains(acct.id)
+                Button {
+                    masterPassword = ""
+                    model.selectAccount(acct.id)
+                } label: {
+                    Label(acct.email, systemImage: isOpen ? "lock.open.fill" : "lock.fill")
+                }
+            }
+        } label: {
+            if let acct = model.selectedAccount {
+                AccountAvatarView(account: acct, size: 24, isUnlocked: model.unlockedIds.contains(acct.id))
+            } else {
+                Image(systemName: "person.2.circle")
+            }
+        }
     }
 
     @ViewBuilder
@@ -68,15 +94,18 @@ struct AutoFillSharedView: View {
     private var unlockForm: some View {
         VStack(spacing: 16) {
             Spacer()
-            SesamoBadgeIcon(size: 52)
-            Text(model.accountEmail)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
+            if let acct = model.selectedAccount {
+                AccountAvatarView(account: acct, size: 54, isUnlocked: false)
+                VStack(spacing: 2) {
+                    Text(acct.email).font(.subheadline.weight(.semibold))
+                    Text(acct.hostLabel).font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                SesamoBadgeIcon(size: 52)
+            }
 
             if model.canUnlockBiometrically {
-                Button {
-                    Task { await model.unlockWithBiometrics() }
-                } label: {
+                Button { Task { await model.unlockWithBiometrics() } } label: {
                     Label(biometricLabel, systemImage: biometricIcon)
                         .frame(maxWidth: .infinity)
                         .foregroundStyle(SesamoTheme.onAccent)
@@ -97,9 +126,7 @@ struct AutoFillSharedView: View {
                 .onSubmit { model.unlock(masterPassword: masterPassword) }
                 .padding(.horizontal, 28)
 
-            Button {
-                model.unlock(masterPassword: masterPassword)
-            } label: {
+            Button { model.unlock(masterPassword: masterPassword) } label: {
                 if model.working {
                     ProgressView().frame(maxWidth: .infinity)
                 } else {
@@ -159,8 +186,11 @@ struct AutoFillSharedView: View {
                                 .foregroundStyle(SesamoTheme.accent)
                         }
                     }
-                    if !item.data.username.isEmpty {
-                        Text(item.data.username)
+                    let sub = model.hasMultipleAccounts
+                        ? [item.data.username, item.accountEmail].filter { !$0.isEmpty }.joined(separator: " · ")
+                        : item.data.username
+                    if !sub.isEmpty {
+                        Text(sub)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

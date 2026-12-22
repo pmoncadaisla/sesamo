@@ -62,9 +62,9 @@ class MasPasswordAutofillService : AutofillService() {
         val builder = FillResponse.Builder()
         attachSaveInfoIfApplicable(builder, parsed)
 
-        if (!app.session.isUnlocked) {
+        if (!app.session.anyUnlocked) {
             val title = getString(R.string.autofill_unlock_title)
-            val sub = app.store.email.orEmpty()
+            val sub = app.store.activeAccount()?.email.orEmpty()
             val pres = presentation(title, sub)
             val sender = authIntent(AutofillAuthActivity.MODE_UNLOCK, parsed, itemId = null)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -79,9 +79,10 @@ class MasPasswordAutofillService : AutofillService() {
 
         if (parsed.hasLoginFields) {
             val matches = app.repo.matchesForDomain(parsed.webDomain)
+            val multi = app.store.hasMultipleAccounts
             for (match in matches.take(MAX_DATASETS)) {
                 val title = match.data.title.ifBlank { getString(R.string.item_untitled) }
-                val sub = match.data.username
+                val sub = if (multi) listOf(match.data.username, match.accountEmail).filter { it.isNotBlank() }.joinToString(" · ") else match.data.username
                 builder.addDataset(
                     makeDataset(
                         ids = parsed.loginIds,
@@ -132,7 +133,7 @@ class MasPasswordAutofillService : AutofillService() {
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
         val app = application as App
         val structure = request.fillContexts.lastOrNull()?.structure
-        if (structure == null || !app.session.isUnlocked) {
+        if (structure == null || !app.session.anyUnlocked) {
             callback.onFailure(getString(R.string.autofill_save_locked))
             return
         }

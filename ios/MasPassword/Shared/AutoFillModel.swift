@@ -2,10 +2,9 @@ import Foundation
 import LocalAuthentication
 import MasPasswordCore
 
-/// Shared AutoFill extension model (used by both iOS and macOS credential
-/// provider extensions). Supports instant Face ID / Touch ID unlock when the
-/// user enabled biometric unlock in the main app, plus master-password fallback
-/// and automatic TOTP clipboard copy on fill.
+/// Multi-account AutoFill model shared by iOS and macOS extensions.
+/// Supports switching between linked accounts, unlocking multiple accounts at
+/// once, and matching across all unlocked accounts.
 @MainActor
 final class AutoFillModel: ObservableObject {
 
@@ -22,8 +21,9 @@ final class AutoFillModel: ObservableObject {
     }
 
     @Published private(set) var phase: Phase = .locked
-    @Published private(set) var accountEmail = ""
-    @Published private(set) var canUnlockBiometrically = false
+    @Published private(set) var accounts: [LinkedAccount] = []
+    @Published private(set) var selectedAccountId: String?
+    @Published private(set) var unlockedIds: Set<String> = []
     @Published private(set) var matchingItems: [DecryptedItem] = []
     @Published private(set) var otherLoginItems: [DecryptedItem] = []
     @Published var errorMessage: String?
@@ -33,20 +33,58 @@ final class AutoFillModel: ObservableObject {
     var onCancel: (() -> Void)?
 
     private var request = Request()
-    private var session: UnlockedSession?
+    private var sessions: [String: UnlockedSession] = [:]
+
+    var selectedAccount: LinkedAccount? {
+        accounts.first { $0.id == selectedAccountId } ?? accounts.first
+    }
+
+    var canUnlockBiometrically: Bool {
+        guard let acct = selectedAccount else { return false }
+        return KeychainStore.hasBiometricKey(forAccountKey: acct.storageKey)
+    }
+
+    var hasMultipleAccounts: Bool { accounts.count > 1 }
+    var hasLockedAccounts: Bool { accounts.contains { !unlockedIds.contains($0.id) } }
 
     func begin(request: Request) {
         self.request = request
         errorMessage = nil
-        guard let account = KeychainStore.loadAccount(), SharedCache.load() != nil else {
+        accounts = KeychainStore.loadAccounts().filter {
+            SharedCache.load(forAccountKey: $0.storageKey, expectedEmail: $0.email) != nil
+        }
+        guard !accounts.isEmpty else {
             phase = .notLinked
             return
         }
-        accountEmail = account.email
-        canUnlockBiometrically = KeychainStore.hasBiometricKey()
+        // If arriving from a QuickType tap, focus the owning account immediately.
+        if let rec = request.recordIdentifier, rec.contains("\t") {
+            let parts = rec.split(separator: "\t", maxSplits: 1)
+            if parts.count == 2, let match = accounts.first(where: { $0.id == String(parts[0]) }) {
+                selectedAccountId = match.id
+            }
+        }
+        if selectedAccountId == nil {
+            let saved = MPConstants.sharedDefaults.string(forKey: MPConstants.selectedAccountKey)
+            selectedAccountId = accounts.first(where: { $0.id == saved })?.id ?? accounts.first?.id
+        }
         phase = .locked
         if canUnlockBiometrically {
             Task { await self.unlockWithBiometrics() }
+        }
+    }
+
+    func selectAccount(_ id: String) {
+        selectedAccountId = id
+        errorMessage = nil
+        if unlockedIds.contains(id) {
+            rebuildLists()
+            phase = .unlocked
+        } else {
+            phase = .locked
+            if canUnlockBiometrically {
+                Task { await self.unlockWithBiometrics() }
+            }
         }
     }
 
@@ -55,48 +93,51 @@ final class AutoFillModel: ObservableObject {
     }
 
     func cancel() {
-        session?.wipe()
-        session = nil
+        for s in sessions.values { s.wipe() }
+        sessions.removeAll()
         onCancel?()
     }
 
     func unlockWithBiometrics() async {
-        guard let cache = SharedCache.load(), !working else { return }
+        guard let acct = selectedAccount,
+              let cache = SharedCache.load(forAccountKey: acct.storageKey, expectedEmail: acct.email),
+              !working else { return }
         working = true
         errorMessage = nil
         do {
-            let reason = L10n.s("Desbloquear Sésamo para autorrellenar", "Unlock Sésamo to autofill")
-            let derivedKey = try await KeychainStore.loadBiometricKey(reason: reason)
+            let reason = L10n.s("Desbloquear \(acct.email)", "Unlock \(acct.email)")
+            let derivedKey = try await KeychainStore.loadBiometricKey(forAccountKey: acct.storageKey, reason: reason)
             let unlocked = try await Task.detached(priority: .userInitiated) {
-                try VaultUnlocker.unlock(cache: cache, derivedKey: derivedKey)
+                try VaultUnlocker.unlock(accountId: acct.id, cache: cache, derivedKey: derivedKey)
             }.value
             working = false
-            finishUnlock(session: unlocked, request: request)
+            finishUnlock(session: unlocked)
         } catch KeychainStore.KeychainError.userCanceled {
             working = false
         } catch let laErr as LAError where laErr.code == .userCancel || laErr.code == .systemCancel || laErr.code == .appCancel || laErr.code == .userFallback {
             working = false
         } catch {
             working = false
-            canUnlockBiometrically = KeychainStore.hasBiometricKey()
             errorMessage = L10n.s("Usa tu contraseña maestra para desbloquear.", "Use your master password to unlock.")
         }
     }
 
     func unlock(masterPassword: String) {
-        guard !masterPassword.isEmpty, let cache = SharedCache.load() else {
+        guard !masterPassword.isEmpty,
+              let acct = selectedAccount,
+              let cache = SharedCache.load(forAccountKey: acct.storageKey, expectedEmail: acct.email) else {
             errorMessage = L10n.s("Sin caché local. Abre Sésamo y desbloquéalo una vez.", "No local cache. Open Sésamo and unlock once.")
             return
         }
         working = true
         errorMessage = nil
-        let req = request
+        let acctId = acct.id
         Task.detached(priority: .userInitiated) {
             do {
-                let unlocked = try VaultUnlocker.unlock(cache: cache, masterPassword: masterPassword)
+                let unlocked = try VaultUnlocker.unlock(accountId: acctId, cache: cache, masterPassword: masterPassword)
                 await MainActor.run {
                     self.working = false
-                    self.finishUnlock(session: unlocked, request: req)
+                    self.finishUnlock(session: unlocked)
                 }
             } catch {
                 await MainActor.run {
@@ -111,22 +152,30 @@ final class AutoFillModel: ObservableObject {
         }
     }
 
-    private func finishUnlock(session: UnlockedSession, request: Request) {
-        self.session = session
-        if let recordId = request.recordIdentifier,
-           let item = session.allItems.first(where: { $0.id == recordId }) {
-            provide(item)
-            return
+    private func finishUnlock(session: UnlockedSession) {
+        sessions[session.accountId] = session
+        unlockedIds.insert(session.accountId)
+
+        if let rec = request.recordIdentifier {
+            let targetItemId = rec.contains("\t") ? String(rec.split(separator: "\t", maxSplits: 1)[1]) : rec
+            if let item = session.allItems.first(where: { $0.id == targetItemId }) {
+                provide(item)
+                return
+            }
         }
-        let logins = session.allItems.filter { $0.data.isLogin }
+        rebuildLists()
+        phase = .unlocked
+    }
+
+    private func rebuildLists() {
+        let logins = sessions.values.flatMap(\.allItems).filter { $0.data.isLogin }.sorted(by: UnlockedSession.itemSort)
         matchingItems = logins.filter { item in
             request.serviceIdentifiers.contains { id in
                 Domains.matches(serviceIdentifier: id.value, kind: id.kind, itemUrl: item.data.url)
             }
         }
-        let matchedIds = Set(matchingItems.map(\.id))
-        otherLoginItems = logins.filter { !matchedIds.contains($0.id) }
-        phase = .unlocked
+        let matchedIds = Set(matchingItems.map { "\($0.accountId)\t\($0.id)" })
+        otherLoginItems = logins.filter { !matchedIds.contains("\($0.accountId)\t\($0.id)") }
     }
 
     func provide(_ item: DecryptedItem) {
@@ -137,13 +186,13 @@ final class AutoFillModel: ObservableObject {
         }
         let u = item.data.username
         let p = item.data.password
-        session?.wipe()
-        session = nil
+        for s in sessions.values { s.wipe() }
+        sessions.removeAll()
         onProvide?(u, p)
     }
 
     func filteredOthers(query: String) -> [DecryptedItem] {
         guard !query.isEmpty else { return otherLoginItems }
-        return otherLoginItems.filter { $0.data.matchesQuery(query) }
+        return otherLoginItems.filter { $0.data.matchesQuery(query) || $0.accountEmail.lowercased().contains(query.lowercased()) }
     }
 }

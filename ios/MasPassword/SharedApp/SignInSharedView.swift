@@ -10,7 +10,9 @@ import MasPasswordCore
 struct SignInSharedView: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
 
+    var isModal: Bool = false
     var onRequestQRScan: ((@escaping (String) -> Void) -> Void)? = nil
 
     @StateObject private var authRunner = WebAuthRunner()
@@ -31,8 +33,18 @@ struct SignInSharedView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
+                if isModal {
+                    HStack {
+                        Text(L10n.s("Añadir cuenta", "Add account")).font(.headline)
+                        Spacer()
+                        Button(L10n.s("Cancelar", "Cancel")) { dismiss() }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
+                    .frame(maxWidth: 380)
+                }
                 VStack(spacing: 8) {
-                    SesamoBadgeIcon(size: 64)
+                    SesamoBadgeIcon(size: isModal ? 48 : 64)
                     Text("sésamo").font(.title.bold())
                     Text(L10n.s("Gestor de contraseñas zero-knowledge.\nTus datos se cifran siempre en tu dispositivo.",
                                 "Zero-knowledge password manager.\nYour data is always encrypted on-device."))
@@ -72,6 +84,9 @@ struct SignInSharedView: View {
             .frame(maxWidth: .infinity)
         }
         .task { await loadMode() }
+        #if os(macOS)
+        .frame(minWidth: isModal ? 440 : 0, minHeight: isModal ? 500 : 0)
+        #endif
     }
 
     private var entryStep: some View {
@@ -234,7 +249,11 @@ struct SignInSharedView: View {
         defer { working = false }
         do {
             let clean = AppState.normalizeServerUrl(serverUrl)
-            guard let jwt = try await authRunner.signIn(serverUrl: clean, providerId: provider.id) else { return }
+            guard let jwt = try await authRunner.signIn(
+                serverUrl: clean,
+                providerId: provider.id,
+                preferFreshLogin: !appState.accounts.isEmpty
+            ) else { return }
             guard let client = ApiClient(serverUrl: clean, token: jwt) else { throw ApiClientError.invalidResponse }
             let info = try await client.fetchSession()
             guard info.encryptionSetup, !info.encryptedPrivateKey.isEmpty else {
@@ -270,6 +289,7 @@ struct SignInSharedView: View {
             do {
                 try await action()
                 masterPassword = ""
+                if isModal { dismiss() }
             } catch VaultUnlocker.UnlockError.wrongMasterPassword {
                 errorMessage = L10n.s("Contraseña maestra incorrecta.", "Wrong master password.")
             } catch VaultUnlocker.UnlockError.encryptionNotSetUp {

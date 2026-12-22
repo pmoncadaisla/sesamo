@@ -763,7 +763,7 @@
           const row = document.createElement('button');
           row.type = 'button';
           row.className = 'sm-dd-row';
-          const sub = [c.last4 ? `•••• ${c.last4}` : '', c.exp, c.cardHolder].filter(Boolean).join(' · ');
+          const sub = [c.last4 ? `•••• ${c.last4}` : '', c.exp, c.accountEmail || c.cardHolder].filter(Boolean).join(' · ');
           row.innerHTML = `
             <div class="sm-dd-avatar">${CARD_SVG}</div>
             <div class="sm-dd-info">
@@ -771,7 +771,7 @@
               <div class="sm-dd-sub">${esc(sub)}</div>
             </div>
           `;
-          addRow(row, () => fillCardById(c.itemId, field));
+          addRow(row, () => fillCardById(c.itemId, c.accountId, field));
         }
       }
       addOpenFooter(foot);
@@ -791,7 +791,7 @@
               <div class="sm-dd-sub">${esc(it.username || t('dd.fillOtp'))}</div>
             </div>
           `;
-          addRow(row, () => fillOtpById(it.itemId, field));
+          addRow(row, () => fillOtpById(it.itemId, it.accountId, field));
         }
       }
       addOpenFooter(foot);
@@ -808,10 +808,10 @@
                 <span>${esc(it.title || t('untitled'))}</span>
                 ${it.hasTotp ? '<span class="sm-pill">2FA</span>' : ''}
               </div>
-              <div class="sm-dd-sub">${esc(it.username || it.vaultName || '')}</div>
+              <div class="sm-dd-sub">${esc([it.username || it.vaultName || '', it.accountEmail || ''].filter(Boolean).join(' · '))}</div>
             </div>
           `;
-          addRow(row, () => fillLoginById(it.itemId, field));
+          addRow(row, () => fillLoginById(it.itemId, it.accountId, field));
         }
       } else if (!suggestedPw) {
         list.innerHTML = `<div class="sm-dd-empty">${esc(t('dd.empty'))}</div>`;
@@ -916,8 +916,8 @@
     }).catch(() => {});
   }
 
-  async function fillLoginById(itemId, anchorField) {
-    const secret = await bg({ type: 'getItemSecret', itemId });
+  async function fillLoginById(itemId, accountId, anchorField) {
+    const secret = await bg({ type: 'getItemSecret', itemId, accountId });
     if (!secret || secret.error) { showToast(secret?.error || 'Error', true); return; }
     applyLogin(secret, anchorField);
     closeDropdown();
@@ -952,8 +952,8 @@
     if (filled) showToast(t('fill.done'));
   }
 
-  async function fillOtpById(itemId, otpField) {
-    const secret = await bg({ type: 'getItemSecret', itemId, wantTotp: true });
+  async function fillOtpById(itemId, accountId, otpField) {
+    const secret = await bg({ type: 'getItemSecret', itemId, accountId, wantTotp: true });
     if (secret?.totp) {
       setInputValue(otpField, secret.totp);
       showToast(t('fill.done'));
@@ -961,8 +961,8 @@
     closeDropdown();
   }
 
-  async function fillCardById(itemId, anchorField) {
-    const card = await bg({ type: 'getCardSecret', itemId });
+  async function fillCardById(itemId, accountId, anchorField) {
+    const card = await bg({ type: 'getCardSecret', itemId, accountId });
     if (!card || card.error) return;
     applyCard(card, anchorField);
     closeDropdown();
@@ -1077,8 +1077,9 @@
     if (!isUpdate) {
       const vaults = (await bg({ type: 'getVaults' }))?.vaults || [];
       if (vaults.length > 1) {
+        const multiAcct = new Set(vaults.map(v => v.accountId)).size > 1;
         vaultSelect = `<select class="sm-save-field" id="sm-save-vault">` +
-          vaults.map(v => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join('') +
+          vaults.map(v => `<option value="${esc(v.id)}">${esc(v.name)}${multiAcct && v.accountEmail ? ' · ' + esc(v.accountEmail) : ''}</option>`).join('') +
           `</select>`;
       }
     }
@@ -1190,7 +1191,7 @@
       if (cand?.securityError) return respondToPage(d.id, { securityError: true });
       if (!cand?.items?.length) return respondToPage(d.id, { fallbackNative: true });
       pkPickerDialog(cand.rpId, cand.items,
-        async itemId => respondToPage(d.id, await bg({ type: 'passkeyAssert', rpId: p.rpId, challenge: p.challenge, itemId })),
+        async (itemId, accountId) => respondToPage(d.id, await bg({ type: 'passkeyAssert', rpId: p.rpId, challenge: p.challenge, itemId, accountId })),
         () => respondToPage(d.id, { cancelled: true }));
     } else if (d.kind === 'getConditional') {
       const p = d.payload;
@@ -1236,7 +1237,8 @@
   function pkCreateDialog(payload, vaults, onConfirm, onCancel) {
     const rpId = payload.rpId || location.hostname;
     const account = payload.userName || payload.userDisplayName || '';
-    const options = vaults.map(v => `<option value="${esc(v.id)}">${esc(v.name)}${v.team_id ? ' · ' + esc(t('pk.shared')) : ''}</option>`).join('');
+    const multiAcct = new Set(vaults.map(v => v.accountId)).size > 1;
+    const options = vaults.map(v => `<option value="${esc(v.id)}">${esc(v.name)}${v.team_id ? ' · ' + esc(t('pk.shared')) : ''}${multiAcct && v.accountEmail ? ' · ' + esc(v.accountEmail) : ''}</option>`).join('');
     const modal = pkModal(`
       <div class="sm-modal-title">${esc(t('pk.createTitle'))}</div>
       <div class="sm-modal-sub">${esc(t('pk.createFor', { rp: rpId }))}${account ? ' · ' + esc(account) : ''}</div>
@@ -1256,9 +1258,9 @@
 
   function pkPickerDialog(rpId, items, onPick, onCancel) {
     const rows = items.map(it => `
-      <button type="button" class="sm-dd-row" data-id="${esc(it.itemId)}">
+      <button type="button" class="sm-dd-row" data-id="${esc(it.itemId)}" data-acct="${esc(it.accountId || '')}">
         <div class="sm-dd-avatar">${esc((it.title || rpId)[0].toUpperCase())}</div>
-        <div class="sm-dd-info"><div class="sm-dd-title">${esc(it.title || rpId)}</div><div class="sm-dd-sub">${esc(it.userName || '')}</div></div>
+        <div class="sm-dd-info"><div class="sm-dd-title">${esc(it.title || rpId)}</div><div class="sm-dd-sub">${esc([it.userName || '', it.accountEmail || ''].filter(Boolean).join(' · '))}</div></div>
       </button>`).join('');
     const modal = pkModal(`
       <div class="sm-modal-title">${esc(t('pk.useTitle'))}</div>
@@ -1269,7 +1271,7 @@
     modal.addEventListener('click', e => {
       if (e.target === pkOverlayEl || e.target.closest('[data-act="cancel"]')) { removePkOverlay(); onCancel(); return; }
       const btn = e.target.closest('.sm-dd-row');
-      if (btn) { removePkOverlay(); onPick(btn.dataset.id); }
+      if (btn) { removePkOverlay(); onPick(btn.dataset.id, btn.dataset.acct); }
     });
   }
 
@@ -1297,9 +1299,9 @@
     pkDropdownEl.className = 'sm-dd';
     pkDropdownEl.innerHTML = `<div class="sm-dd-head"><div class="sm-dd-brand">${LOGO_SVG}<span>${esc(t('pk.useTitle'))}</span></div></div>` +
       `<div class="sm-dd-list">${conditional.items.map(it => `
-        <button type="button" class="sm-dd-row" data-id="${esc(it.itemId)}">
+        <button type="button" class="sm-dd-row" data-id="${esc(it.itemId)}" data-acct="${esc(it.accountId || '')}">
           <div class="sm-dd-avatar">${esc((it.title || conditional.rpId)[0].toUpperCase())}</div>
-          <div class="sm-dd-info"><div class="sm-dd-title">${esc(it.title || conditional.rpId)}</div><div class="sm-dd-sub">${esc(it.userName || '')}</div></div>
+          <div class="sm-dd-info"><div class="sm-dd-title">${esc(it.title || conditional.rpId)}</div><div class="sm-dd-sub">${esc([it.userName || '', it.accountEmail || ''].filter(Boolean).join(' · '))}</div></div>
         </button>`).join('')}</div>`;
     const r = field.getBoundingClientRect();
     pkDropdownEl.style.left = r.left + 'px';
@@ -1313,7 +1315,7 @@
       const cur = conditional;
       disarmConditional();
       conditional = null;
-      respondToPage(cur.id, await bg({ type: 'passkeyAssert', rpId: cur.rpId, challenge: cur.challenge, itemId: btn.dataset.id }));
+      respondToPage(cur.id, await bg({ type: 'passkeyAssert', rpId: cur.rpId, challenge: cur.challenge, itemId: btn.dataset.id, accountId: btn.dataset.acct }));
     });
   }
 

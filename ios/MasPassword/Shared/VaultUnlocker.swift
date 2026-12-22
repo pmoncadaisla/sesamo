@@ -4,6 +4,8 @@ import MasPasswordCore
 
 struct UnlockedVault: Identifiable, Equatable, Hashable, Sendable {
     let id: String
+    let accountId: String
+    let accountEmail: String
     let name: String
     let isShared: Bool
 }
@@ -11,12 +13,16 @@ struct UnlockedVault: Identifiable, Equatable, Hashable, Sendable {
 struct DecryptedItem: Identifiable, Equatable, Sendable {
     let id: String
     let vaultId: String
+    let accountId: String
+    let accountEmail: String
     let version: Int
     let data: ItemData
 }
 
-/// In-RAM decrypted session. Dropped completely on lock.
+/// In-RAM decrypted session for one linked account. Multiple `UnlockedSession`
+/// instances coexist simultaneously in `AppState.sessions`.
 final class UnlockedSession: @unchecked Sendable {
+    let accountId: String
     let email: String
     private(set) var derivedKey: Data
     private let privateKey: SecKey?
@@ -25,7 +31,8 @@ final class UnlockedSession: @unchecked Sendable {
     private(set) var vaults: [UnlockedVault] = []
     private(set) var itemsByVault: [String: [DecryptedItem]] = [:]
 
-    init(email: String, derivedKey: Data, privateKey: SecKey?) {
+    init(accountId: String, email: String, derivedKey: Data, privateKey: SecKey?) {
+        self.accountId = accountId
         self.email = email
         self.derivedKey = derivedKey
         self.privateKey = privateKey
@@ -82,7 +89,10 @@ final class UnlockedSession: @unchecked Sendable {
         for vault in cache.vaults {
             guard let key = resolveKey(for: vault) else { continue }
             guard let name = try? VaultCrypto.decrypt(key: key, encoded: vault.nameEncrypted) else { continue }
-            newVaults.append(UnlockedVault(id: vault.id, name: name, isShared: vault.teamId != nil))
+            newVaults.append(UnlockedVault(
+                id: vault.id, accountId: accountId, accountEmail: email,
+                name: name, isShared: vault.teamId != nil
+            ))
         }
 
         for item in cache.items {
@@ -90,7 +100,11 @@ final class UnlockedSession: @unchecked Sendable {
             guard let plaintext = try? VaultCrypto.decrypt(key: key, encoded: item.dataEncrypted),
                   let data = try? ItemData.fromJson(plaintext) else { continue }
             newItems[item.vaultId, default: []].append(
-                DecryptedItem(id: item.id, vaultId: item.vaultId, version: item.version, data: data))
+                DecryptedItem(
+                    id: item.id, vaultId: item.vaultId,
+                    accountId: accountId, accountEmail: email,
+                    version: item.version, data: data
+                ))
         }
 
         for vaultId in newItems.keys {
@@ -104,7 +118,7 @@ final class UnlockedSession: @unchecked Sendable {
         itemsByVault = newItems
     }
 
-    private static func itemSort(_ a: DecryptedItem, _ b: DecryptedItem) -> Bool {
+    static func itemSort(_ a: DecryptedItem, _ b: DecryptedItem) -> Bool {
         if a.data.favorite != b.data.favorite { return a.data.favorite }
         return a.data.title.localizedCaseInsensitiveCompare(b.data.title) == .orderedAscending
     }
@@ -123,16 +137,14 @@ final class UnlockedSession: @unchecked Sendable {
         return key
     }
 
+    /// QuickType identities carry `"\(accountId)\t\(item.id)"` so the AutoFill
+    /// extension knows exactly which account owns the tapped suggestion.
     func credentialIdentityRows() -> [(domain: String, username: String, recordId: String)] {
         allItems.compactMap { item in
             guard item.data.isLogin, !item.data.username.isEmpty,
                   let domain = Domains.identityDomain(forItemUrl: item.data.url) else { return nil }
-            return (domain, item.data.username, item.id)
+            return (domain, item.data.username, "\(accountId)\t\(item.id)")
         }
-    }
-
-    func securityAudit() -> SecurityAuditReport {
-        SecurityAuditReport.analyze(items: allItems.map { ($0.id, $0.data) })
     }
 }
 
@@ -144,13 +156,13 @@ enum VaultUnlocker {
         case noCache
     }
 
-    static func unlock(cache: VaultCache, masterPassword: String) throws -> UnlockedSession {
+    static func unlock(accountId: String, cache: VaultCache, masterPassword: String) throws -> UnlockedSession {
         guard !cache.encryptedPrivateKey.isEmpty else { throw UnlockError.encryptionNotSetUp }
         let derivedKey = try VaultCrypto.deriveKey(masterPassword: masterPassword, email: cache.email)
-        return try unlock(cache: cache, derivedKey: derivedKey)
+        return try unlock(accountId: accountId, cache: cache, derivedKey: derivedKey)
     }
 
-    static func unlock(cache: VaultCache, derivedKey: Data) throws -> UnlockedSession {
+    static func unlock(accountId: String, cache: VaultCache, derivedKey: Data) throws -> UnlockedSession {
         guard !cache.encryptedPrivateKey.isEmpty else { throw UnlockError.encryptionNotSetUp }
         let privateKey: SecKey
         do {
@@ -159,7 +171,7 @@ enum VaultUnlocker {
         } catch CryptoError.decryptionFailed {
             throw UnlockError.wrongMasterPassword
         }
-        let session = UnlockedSession(email: cache.email, derivedKey: derivedKey, privateKey: privateKey)
+        let session = UnlockedSession(accountId: accountId, email: cache.email, derivedKey: derivedKey, privateKey: privateKey)
         session.applyCache(cache)
         return session
     }

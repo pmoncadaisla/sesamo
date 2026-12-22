@@ -4,6 +4,7 @@ Cliente nativo en Kotlin (Material 3, API 26+) con **AutofillService** del siste
 
 ## Qué incluye
 
+- **Multicuenta simultánea**: varias cuentas (mismo servidor o servidores distintos) conectadas y desbloqueadas a la vez, selector en la barra superior, pantalla de desbloqueo, Ajustes y `AutofillService` (con búsqueda agregada en todas las cuentas desbloqueadas y clave biométrica independiente por cuenta).
 - **5 pestañas** (`BottomNavigationView`): Bóveda (búsqueda, chips por categoría, filtro por bóveda, pull-to-refresh), Bóvedas (personales y compartidas + crear bóveda personal), Generador (contraseñas y frases clave), Seguridad (auditoría local de débiles, repetidas y sin 2FA) y Ajustes.
 - **CRUD completo** para `login`, `card`, `note` e `identity`, preservando campos desconocidos y passkeys embebidos al editar.
 - **Inicio de sesión**: SSO directo con Chrome Custom Tabs (`sesamo://auth/callback`, cuando el servidor anuncia `native_sso: true`), escáner QR (ZXing, sin Play Services) o pegado de código/token `mpd_...`. Servidor por defecto: `https://opensesamo.com`.

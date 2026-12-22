@@ -53,7 +53,7 @@ class ItemDetailActivity : AppCompatActivity() {
         super.onStart()
         val app = App.from(this)
         val found = app.session.findItem(itemId)
-        if (!app.session.isUnlocked || found == null) {
+        if (!app.session.anyUnlocked || found == null) {
             finish()
             return
         }
@@ -71,7 +71,8 @@ class ItemDetailActivity : AppCompatActivity() {
     private fun render(item: Session.DecryptedItem) {
         val d = item.data
         findViewById<TextView>(R.id.detail_title).text = d.title.ifBlank { getString(R.string.item_untitled) }
-        findViewById<TextView>(R.id.detail_vault).text = getString(R.string.detail_vault, item.vaultName, typeLabel(d.type))
+        val vaultLabel = if (App.from(this).store.hasMultipleAccounts) "${item.vaultName} · ${item.accountEmail}" else item.vaultName
+        findViewById<TextView>(R.id.detail_vault).text = getString(R.string.detail_vault, vaultLabel, typeLabel(d.type))
 
         val container = findViewById<LinearLayout>(R.id.detail_dynamic_fields)
         container.removeAllViews()
@@ -88,7 +89,7 @@ class ItemDetailActivity : AppCompatActivity() {
                     val reveal = v.transformationMethod != null
                     v.transformationMethod = if (reveal) null else PasswordTransformationMethod.getInstance()
                     if (reveal && auditField != null) {
-                        Bg.submit(work = { App.from(this).repo.reportAudit("item.secret_viewed", item.vaultId, item.itemId, auditField) }) {}
+                        Bg.submit(work = { App.from(this).repo.reportAudit(item.accountId, "item.secret_viewed", item.vaultId, item.itemId, auditField) }) {}
                     }
                 }
             } else if (openUrl) {
@@ -102,7 +103,7 @@ class ItemDetailActivity : AppCompatActivity() {
                 ClipboardX.copy(this, label, value, sensitive)
                 toast(if (sensitive) R.string.copied_sensitive else R.string.copied)
                 if (sensitive && auditField != null) {
-                    Bg.submit(work = { App.from(this).repo.reportAudit("item.secret_copied", item.vaultId, item.itemId, auditField) }) {}
+                    Bg.submit(work = { App.from(this).repo.reportAudit(item.accountId, "item.secret_copied", item.vaultId, item.itemId, auditField) }) {}
                 }
             }
             container.addView(row)
