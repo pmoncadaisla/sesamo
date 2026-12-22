@@ -11,6 +11,7 @@ Extensión de navegador Manifest V3 con autocompletado integrado, passkeys (WebA
 - **Mínima exposición de secretos**: los listados al content script solo envían metadatos; la contraseña o tarjeta se solicita bajo demanda únicamente tras el clic del usuario y verificando siempre `sender.url` (nunca `msg.url`).
 - **Sesión persistente revocable**: tras iniciar sesión por SSO o SRP, crea un device token `mpd_...` vía `POST /api/devices` y mantiene caché cifrada offline en `chrome.storage.local` (las claves derivadas y descifradas solo viven en memoria / `chrome.storage.session`). Soporta **Bloquear** (mantiene cuenta vinculada) y **Desvincular** (revoca el token en servidor).
 - **Autobloqueo** (`chrome.alarms`), **badge** con el contador de credenciales del sitio activo, **atajos** (`Ctrl+Shift+L` / `⌘+Shift+L` para rellenar, `Ctrl+Shift+Y` / `⌘+Shift+Y` para abrir), **menú contextual**, **autocopia de código 2FA** al rellenar y **lista de sitios donde nunca guardar**.
+- **Claves de API** (Ajustes › Claves de API): crea y revoca claves para la CLI, la API REST y MCP, y elige qué bóvedas abre cada una. Ver [`docs/integrations.md`](../docs/integrations.md).
 - **CRUD completo** desde el popup (logins, tarjetas, notas, identidades) y **generador** de contraseñas y frases clave.
 
 ## Instalar y probar

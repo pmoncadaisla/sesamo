@@ -148,4 +148,33 @@
     <string name="acct_lock_all">Lock all accounts</string>
     <string name="acct_open">Unlocked</string>
     <string name="acct_locked">Locked</string>
+
+    <string name="int_title">API keys</string>
+    <string name="int_hint">Connect scripts, services and AI assistants to the vaults you choose, from the command line, a REST API or MCP.</string>
+    <string name="int_name">Integration name</string>
+    <string name="int_vaults">Vaults it can open</string>
+    <string name="int_rekey">A selected personal vault will get its own encryption key. Sésamo apps that are not up to date will be able to read it but not change it.</string>
+    <string name="int_write">Allow changes (read and write)</string>
+    <string name="int_expiry">Expires</string>
+    <string name="int_days30">30 days</string>
+    <string name="int_days90">90 days</string>
+    <string name="int_days365">1 year</string>
+    <string name="int_no_expiry">Never expires</string>
+    <string name="int_create">Create key</string>
+    <string name="int_once">Save it now: it won\'t be shown again. Anyone who has it can open the selected vaults.</string>
+    <string name="int_copy">Copy key</string>
+    <string name="int_list">Your keys</string>
+    <string name="int_none">You have not created any yet.</string>
+    <string name="int_unsupported">This account\'s server does not support API keys yet.</string>
+    <string name="int_access_read">Read only</string>
+    <string name="int_access_write">Read and write</string>
+    <string name="int_never">Never used</string>
+    <string name="int_last_used">Last used: %1$s</string>
+    <string name="int_expires_on">Expires on %1$s</string>
+    <string name="int_revoke">Revoke</string>
+    <string name="int_revoked">Revoked</string>
+    <string name="int_expired">Expired</string>
+    <string name="int_revoke_confirm">Revoke “%1$s”? Whatever uses it stops working at once.</string>
+    <string name="int_no_access">vault without access</string>
+    <string name="int_shared">%1$s · shared</string>
 </resources>

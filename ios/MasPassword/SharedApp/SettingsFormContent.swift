@@ -9,6 +9,7 @@ struct SettingsFormContent: View {
 
     @State private var accountToUnlink: LinkedAccount?
     @State private var bioError: String?
+    @State private var showIntegrationKeys = false
 
     var body: some View {
         let _ = appState.revision
@@ -106,6 +107,18 @@ struct SettingsFormContent: View {
                 }
             }
 
+            Section {
+                Button {
+                    showIntegrationKeys = true
+                } label: {
+                    Label(L10n.s("Claves de API", "API keys"), systemImage: "key.horizontal")
+                }
+                .disabled(!appState.anyUnlocked)
+            } footer: {
+                Text(L10n.s("Conecta scripts, servicios y asistentes de IA a las bóvedas que elijas.",
+                            "Connect scripts, services and AI assistants to the vaults you choose."))
+            }
+
             Section(L10n.s("Autorrelleno", "AutoFill")) {
                 #if os(iOS)
                 Text(L10n.s("Actívalo en Ajustes › General › Autorrelleno y contraseñas › Sésamo. Puedes cambiar de cuenta desde la propia hoja de autorrelleno.",
@@ -142,6 +155,9 @@ struct SettingsFormContent: View {
             }
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $showIntegrationKeys) {
+            IntegrationKeysView().environmentObject(appState)
+        }
         .confirmationDialog(
             L10n.s("¿Desvincular \(accountToUnlink?.email ?? "")?", "Unlink \(accountToUnlink?.email ?? "")?"),
             isPresented: Binding(get: { accountToUnlink != nil }, set: { if !$0 { accountToUnlink = nil } }),

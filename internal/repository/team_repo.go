@@ -99,13 +99,47 @@ func (r *teamRepo) AddMember(ctx context.Context, member *models.TeamMember) err
 }
 
 func (r *teamRepo) RemoveMember(ctx context.Context, teamID, userID uuid.UUID) error {
-	result, err := r.db.ExecContext(ctx, "DELETE FROM team_members WHERE team_id = $1 AND user_id = $2", teamID, userID)
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("beginning member removal: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck — no-op after Commit
+
+	result, err := tx.ExecContext(ctx, "DELETE FROM team_members WHERE team_id = $1 AND user_id = $2", teamID, userID)
 	if err != nil {
 		return fmt.Errorf("removing team member: %w", err)
 	}
-	rows, _ := result.RowsAffected()
-	if rows == 0 {
+	if rows, _ := result.RowsAffected(); rows == 0 {
 		return ErrMemberNotFound
+	}
+
+	// Owners always have access, so the team vaults this member created pass to
+	// someone in the team who can open them: its owner, else an admin, else the
+	// oldest member. If nobody else has the key the vault stays with its
+	// creator; taking it away would lose the contents for everyone.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE vaults v SET owner_id = heir.user_id, updated_at = now()
+		  FROM (SELECT DISTINCT ON (vk.vault_id) vk.vault_id, tm.user_id
+		          FROM vault_keys vk
+		          JOIN team_members tm ON tm.user_id = vk.user_id AND tm.team_id = $1
+		          JOIN teams t ON t.id = tm.team_id
+		         ORDER BY vk.vault_id, (tm.user_id = t.owner_id) DESC, (tm.role = 'admin') DESC, tm.joined_at) heir
+		 WHERE heir.vault_id = v.id AND v.team_id = $1 AND v.owner_id = $2`, teamID, userID); err != nil {
+		return fmt.Errorf("handing over team vaults: %w", err)
+	}
+
+	// Drop their copies of the vault keys, except where another team they are
+	// still in shares the same vault.
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM vault_keys vk USING vaults v
+		 WHERE v.id = vk.vault_id AND vk.user_id = $2 AND v.owner_id <> $2
+		   AND (v.team_id = $1 OR EXISTS (SELECT 1 FROM vault_teams vt WHERE vt.vault_id = v.id AND vt.team_id = $1))
+		   AND NOT `+fmt.Sprintf(inTeamOfVault, "$2"), teamID, userID); err != nil {
+		return fmt.Errorf("deleting vault keys of removed member: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing member removal: %w", err)
 	}
 	return nil
 }

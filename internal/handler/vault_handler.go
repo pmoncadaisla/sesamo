@@ -12,6 +12,9 @@ import (
 	"github.com/masorange/maspassword/pkg/dto"
 )
 
+// ownKeyHeader is sent by clients that understand has_own_key.
+const ownKeyHeader = "X-Sesamo-Own-Key"
+
 type VaultHandler struct {
 	vaultService service.VaultService
 }
@@ -43,6 +46,17 @@ func (h *VaultHandler) List(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "INTERNAL_ERROR", "message": "failed to list vaults"}})
 		return
+	}
+
+	// Clients released before personal vaults could have their own key decide
+	// which key to use by looking at team_id alone. A placeholder makes them
+	// fetch /vaults/:id/key, which is the right thing for these vaults too.
+	if c.GetHeader(ownKeyHeader) == "" {
+		for i := range vaults {
+			if vaults[i].HasOwnKey && vaults[i].TeamID == nil {
+				vaults[i].TeamID = &uuid.Nil
+			}
+		}
 	}
 
 	c.JSON(http.StatusOK, vaults)

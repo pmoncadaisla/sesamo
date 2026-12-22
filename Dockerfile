@@ -11,13 +11,13 @@ RUN go mod download
 COPY . .
 ARG TARGETOS TARGETARCH VERSION=dev
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -ldflags="-s -w -X main.version=${VERSION}" -o server ./cmd/server
+    go build -ldflags="-s -w -X main.version=${VERSION}" -o . ./cmd/server ./cmd/sesamo
 
 FROM alpine:3.20
 RUN apk add --no-cache ca-certificates \
     && adduser -D -u 10001 vault
 WORKDIR /app
-COPY --from=builder /app/server .
+COPY --from=builder /app/server /app/sesamo ./
 COPY --from=builder /app/web ./web
 COPY --from=builder /app/internal/database/migrations ./internal/database/migrations
 USER vault

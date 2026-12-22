@@ -1,15 +1,16 @@
 package com.maspassword.app.net
 
 import com.maspassword.core.ApiModels
+import com.maspassword.core.CodedError
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
 class ApiException(
-    val code: String,
+    override val code: String,
     message: String,
     val httpStatus: Int = 0,
-) : Exception(message) {
+) : Exception(message), CodedError {
     val isUnauthorized: Boolean get() = httpStatus == 401
 }
 
@@ -26,7 +27,7 @@ class ApiClient(baseUrl: String, private val bearerToken: String? = null) {
     fun put(path: String, jsonBody: String): String = request("PUT", path, jsonBody)
     fun delete(path: String): String = request("DELETE", path, null)
 
-    private fun request(method: String, path: String, jsonBody: String?): String {
+    fun request(method: String, path: String, jsonBody: String?): String {
         val conn = (URL(base + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             instanceFollowRedirects = false
@@ -36,6 +37,8 @@ class ApiClient(baseUrl: String, private val bearerToken: String? = null) {
                 setRequestProperty("Authorization", "Bearer $bearerToken")
             }
             setRequestProperty("Accept", "application/json")
+            // We understand has_own_key in vault listings.
+            setRequestProperty("X-Sesamo-Own-Key", "1")
             if (jsonBody != null) {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")

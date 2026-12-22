@@ -87,6 +87,17 @@ func (r *accountResetRepo) ResetAccount(ctx context.Context, userID uuid.UUID) (
 	}
 	summary.DevicesRevoked, _ = res.RowsAffected()
 
+	// Integration keys hold wrapped vault keys: drop the grants, keep the rows
+	// (revoked) so the user can still see what existed.
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM integration_key_vaults
+		 WHERE key_id IN (SELECT id FROM integration_keys WHERE user_id = $1)`, userID); err != nil {
+		return nil, fmt.Errorf("deleting integration key grants: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE integration_keys SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", userID); err != nil {
+		return nil, fmt.Errorf("revoking integration keys: %w", err)
+	}
+
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE users
 		   SET srp_salt = NULL, srp_verifier = NULL,

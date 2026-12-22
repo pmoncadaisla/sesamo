@@ -14,6 +14,9 @@ type Item struct {
 	UpdatedBy     *uuid.UUID `db:"updated_by" json:"updated_by,omitempty"`
 	CreatedAt     time.Time  `db:"created_at" json:"created_at"`
 	UpdatedAt     time.Time  `db:"updated_at" json:"updated_at"`
+
+	// OwnKey is set on writes made with the vault's own key; see dto.CreateItemRequest.
+	OwnKey bool `db:"-" json:"-"`
 }
 
 // ItemHistory is an immutable snapshot of a prior version of an item. It stores

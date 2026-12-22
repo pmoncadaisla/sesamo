@@ -10,6 +10,7 @@ Cliente nativo en SwiftUI (iOS 16+) para iPhone e iPad, con extensión **AutoFil
 - **Inicio de sesión**: SSO nativo (`ASWebAuthenticationSession` → `sesamo://auth/callback`, cuando el servidor anuncia `native_sso: true`), escáner QR (`AVFoundation`) o pegado de código/token `mpd_...`. Servidor por defecto: `https://opensesamo.com`.
 - **Desbloqueo biométrico opcional (Face ID / Touch ID)**: guarda la clave derivada de 32 bytes en el llavero compartido con `kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly` y `.biometryCurrentSet` (se invalida si se añade otra biometría). Permite desbloquear al instante tanto la app como la extensión AutoFill. Si se deja desactivado, ninguna clave sale de RAM. La contraseña maestra nunca se almacena.
 - **Caché cifrada offline** en el App Group `group.com.maspassword.shared` (solo texto cifrado).
+- **Claves de API** (Ajustes › Claves de API): crea y revoca claves para la CLI, la API REST y MCP, y elige qué bóvedas abre cada una. Ver [`docs/integrations.md`](../docs/integrations.md).
 - **Autocopia de código 2FA** al autorrellenar y portapapeles local con caducidad automática (45 s).
 
 ## Compilar (requiere Mac)

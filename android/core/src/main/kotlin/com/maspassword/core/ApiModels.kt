@@ -3,6 +3,8 @@ package com.maspassword.core
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.time.Instant
+import java.time.OffsetDateTime
 
 /**
  * Typed views over the server's JSON responses. Kept in :core (pure JVM) so
@@ -33,7 +35,12 @@ object ApiModels {
         val nameEncrypted: String,
         /** Non-null => shared vault; its key comes from GET /api/vaults/:id/key. */
         val teamId: String?,
-    )
+        /** Personal vault converted to a key of its own so it could be granted to an integration key. */
+        val hasOwnKey: Boolean = false,
+    ) {
+        /** Whether its key comes from GET /api/vaults/:id/key. */
+        val usesOwnKey: Boolean get() = teamId != null || hasOwnKey
+    }
 
     data class EncryptedItem(
         val id: String,
@@ -81,13 +88,15 @@ object ApiModels {
     }
 
     fun parseVault(json: String): VaultSummary {
-        val o = obj(json, "vault")
-        return VaultSummary(
-            id = optStr(o, "id"),
-            nameEncrypted = optStr(o, "name_encrypted"),
-            teamId = if (o.isNull("team_id")) null else o.optString("team_id"),
-        )
+        return vault(obj(json, "vault"))
     }
+
+    private fun vault(o: JSONObject) = VaultSummary(
+        id = optStr(o, "id"),
+        nameEncrypted = optStr(o, "name_encrypted"),
+        teamId = if (o.isNull("team_id")) null else o.optString("team_id"),
+        hasOwnKey = o.optBoolean("has_own_key", false),
+    )
 
     fun parseItem(json: String): EncryptedItem {
         val o = obj(json, "item")
@@ -116,13 +125,7 @@ object ApiModels {
         val out = mutableListOf<VaultSummary>()
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            out.add(
-                VaultSummary(
-                    id = optStr(o, "id"),
-                    nameEncrypted = optStr(o, "name_encrypted"),
-                    teamId = if (o.isNull("team_id")) null else o.optString("team_id"),
-                ),
-            )
+            out.add(vault(o))
         }
         return out
     }
@@ -143,6 +146,38 @@ object ApiModels {
         }
         return out
     }
+
+    data class IntegrationKeyInfo(
+        val id: String,
+        val name: String,
+        val canWrite: Boolean,
+        val vaultIds: List<String>,
+        val lastUsedAt: Instant?,
+        val expiresAt: Instant?,
+        val revokedAt: Instant?,
+    ) {
+        fun isExpired(now: Instant = Instant.now()): Boolean = expiresAt != null && !expiresAt.isAfter(now)
+        fun isActive(now: Instant = Instant.now()): Boolean = revokedAt == null && !isExpired(now)
+    }
+
+    fun parseIntegrationKeys(json: String): List<IntegrationKeyInfo> {
+        val arr = arr(json) ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.map { o ->
+            val ids = o.optJSONArray("vault_ids") ?: JSONArray()
+            IntegrationKeyInfo(
+                id = optStr(o, "id"),
+                name = optStr(o, "name"),
+                canWrite = optStr(o, "access") == "write",
+                vaultIds = (0 until ids.length()).map { ids.getString(it) },
+                lastUsedAt = instant(o, "last_used_at"),
+                expiresAt = instant(o, "expires_at"),
+                revokedAt = instant(o, "revoked_at"),
+            )
+        }
+    }
+
+    private fun instant(o: JSONObject, name: String): Instant? =
+        optStr(o, name).ifEmpty { null }?.let { OffsetDateTime.parse(it).toInstant() }
 
     fun parseVaultKey(json: String): String = optStr(obj(json, "vault key"), "encrypted_vault_key")
 

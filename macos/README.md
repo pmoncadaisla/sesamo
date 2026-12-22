@@ -11,6 +11,7 @@ App nativa de escritorio en SwiftUI para macOS 13+ (universal `arm64` + `x86_64`
 - **Inicio de sesión SSO nativo** (`ASWebAuthenticationSession` → `sesamo://auth/callback`, intercambiado por un `mpd_...` revocable vía `POST /api/devices`) cuando el servidor anuncia `native_sso: true`, además de vinculación por código QR o token pegado. Por defecto apunta a `https://opensesamo.com`.
 - **Caché cifrada offline** y **desbloqueo biométrico opcional** con Touch ID (guarda la clave derivada de 32 bytes en el llavero protegido con `.biometryCurrentSet`, nunca la contraseña maestra). Nota: en compilaciones `.dmg` sin firmar con cuenta Apple Developer, macOS devuelve `-34018` para el Data Protection Keychain; la app degrada limpiamente a contraseña maestra.
 - **Generador** (contraseñas y frases clave) y **auditoría de seguridad local** (débiles, repetidas, sin 2FA).
+- **Claves de API** (`⌘,` › Claves de API): crea y revoca claves para la CLI, la API REST y MCP, y elige qué bóvedas abre cada una. Ver [`docs/integrations.md`](../docs/integrations.md).
 - **Portapapeles temporal y oculto** (`TransientType` + `ConcealedType`, borrado automático tras 45 s si no ha cambiado) y **autobloqueo configurable**.
 - **Atajos**: `⌘N` nuevo elemento, `⌘E` editar, `⌘R` sincronizar, `⌘L` bloquear, `⌘,` ajustes.
 

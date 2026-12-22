@@ -40,6 +40,10 @@ func (h *ItemHandler) Create(c *gin.Context) {
 			c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "FORBIDDEN", "message": "access denied"}})
 			return
 		}
+		if errors.Is(err, repository.ErrStaleVaultKey) {
+			c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": "STALE_VAULT_KEY", "message": "this vault has a new key: refresh Sésamo, or update it, and try again"}})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "INTERNAL_ERROR", "message": "failed to create item"}})
 		return
 	}
@@ -100,6 +104,10 @@ func (h *ItemHandler) Update(c *gin.Context) {
 		}
 		if errors.Is(err, repository.ErrItemNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "NOT_FOUND", "message": "item not found"}})
+			return
+		}
+		if errors.Is(err, repository.ErrStaleVaultKey) {
+			c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": "STALE_VAULT_KEY", "message": "this vault has a new key: refresh Sésamo, or update it, and try again"}})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "INTERNAL_ERROR", "message": "failed to update item"}})

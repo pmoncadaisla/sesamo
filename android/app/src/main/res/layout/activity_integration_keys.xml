@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fitsSystemWindows="true"
+    android:orientation="vertical">
+
+    <com.google.android.material.appbar.MaterialToolbar
+        android:id="@+id/int_toolbar"
+        android:layout_width="match_parent"
+        android:layout_height="?attr/actionBarSize" />
+
+    <ProgressBar
+        android:id="@+id/int_progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:indeterminate="true"
+        android:visibility="invisible" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="20dp">
+
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/int_hint" android:textColor="@color/mp_muted" />
+            <Spinner android:id="@+id/int_account" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" />
+            <TextView android:id="@+id/int_status" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:textColor="@color/mp_error" android:visibility="gone" />
+
+            <LinearLayout android:id="@+id/int_form" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+                <EditText android:id="@+id/int_name" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:hint="@string/int_name" android:inputType="text" android:maxLength="60" />
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:text="@string/int_vaults" android:textStyle="bold" />
+                <LinearLayout android:id="@+id/int_vaults" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" />
+                <TextView android:id="@+id/int_rekey" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/int_rekey" android:textColor="@color/mp_muted" android:visibility="gone" />
+                <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/int_write" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:text="@string/int_write" />
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:text="@string/int_expiry" android:textStyle="bold" />
+                <Spinner android:id="@+id/int_expiry" android:layout_width="match_parent" android:layout_height="wrap_content" />
+                <Button android:id="@+id/int_create" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:enabled="false" android:text="@string/int_create" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/int_result" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:orientation="vertical" android:visibility="gone">
+                <TextView android:id="@+id/int_token" android:layout_width="match_parent" android:layout_height="wrap_content" android:fontFamily="monospace" android:textIsSelectable="true" />
+                <Button android:id="@+id/int_copy" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="@string/int_copy" />
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/int_once" />
+                <TextView android:id="@+id/int_use" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:fontFamily="monospace" android:textColor="@color/mp_muted" android:textIsSelectable="true" />
+            </LinearLayout>
+
+            <TextView android:id="@+id/int_list_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="24dp" android:text="@string/int_list" android:textStyle="bold" android:visibility="gone" />
+            <LinearLayout android:id="@+id/int_list" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" />
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

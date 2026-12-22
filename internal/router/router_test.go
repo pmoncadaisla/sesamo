@@ -52,7 +52,9 @@ func setupTestRouter(t *testing.T) *gin.Engine {
 		passkeyHandler,
 		handler.NewAccountResetHandler(nil, nil),
 		handler.NewAdminHandler(nil, nil, nil, nil),
+		handler.NewIntegrationHandler(nil, nil, nil),
 		nil, // deviceRepo (middleware only runs on /api)
+		nil, // integrationKeyRepo (only read for well-formed credentials)
 		"router-test-secret",
 		"*",
 		false, // iapEnabled

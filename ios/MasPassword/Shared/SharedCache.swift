@@ -9,6 +9,9 @@ struct VaultCache: Codable, Equatable, Sendable {
         var nameEncrypted: String
         var teamId: String?
         var encryptedVaultKey: String?
+        var hasOwnKey: Bool? // missing in caches written before 0.20
+
+        var usesOwnKey: Bool { teamId != nil || hasOwnKey == true }
     }
 
     struct CachedItem: Codable, Equatable, Sendable {

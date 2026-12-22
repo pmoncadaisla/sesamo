@@ -1,4 +1,6 @@
 import { SRPClient, generateVerifier } from '/srp.js';
+import { usesOwnKey } from '/integration-key.js';
+import { initIntegrations, clearIntegrations } from '/integrations.js';
 import { deriveKey, encrypt, decrypt, generatePassword, generateKeyPair, encryptPrivateKey, decryptPrivateKey, encryptWithPublicKey, decryptWithPrivateKey, generateVaultKey, importVaultKey, generateTOTP, generateRecoveryKey, deriveRecoveryKey, derivePrfKey, wrapEncKey, unwrapEncKey } from '/crypto.js';
 import { generatePassword as genAdvanced, generatePassphrase, passwordEntropyBits } from '/generator.js';
 import { estimateStrength } from '/strength.js';
@@ -64,6 +66,7 @@ let globalIndexAt = 0; // timestamp of globalIndex (cached ~60s)
 async function api(method, path, body) {
   const opts = { method, headers: {} };
   if (token) opts.headers['Authorization'] = 'Bearer ' + token;
+  opts.headers['X-Sesamo-Own-Key'] = '1'; // we understand has_own_key in vault listings
   if (body) {
     opts.headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body);
@@ -73,6 +76,9 @@ async function api(method, path, body) {
   if (!res.ok) {
     const err = new Error(data?.error?.message || `HTTP ${res.status}`);
     err.status = res.status;
+    err.code = data?.error?.code;
+    // The vault got its own key elsewhere: refresh the list so a retry works.
+    if (err.code === 'STALE_VAULT_KEY') await loadVaults().catch(() => {});
     throw err;
   }
   return data;
@@ -357,7 +363,7 @@ function toast(msg, isError = false) {
 
 // --- Vault decryption key helper ---
 async function getVaultDecryptionKey(vault) {
-  if (!vault.team_id) {
+  if (!usesOwnKey(vault)) {
     return encKey;
   }
   if (vaultKeyCache[vault.id]) {
@@ -368,6 +374,14 @@ async function getVaultDecryptionKey(vault) {
   const vaultCryptoKey = await importVaultKey(vaultKeyBase64);
   vaultKeyCache[vault.id] = vaultCryptoKey;
   return vaultCryptoKey;
+}
+
+// Body of an item write. own_key states which key encrypted it, so the server
+// can refuse one made with a key the vault no longer uses.
+function itemBody(vault, dataEnc, version) {
+  const body = { data_encrypted: dataEnc, own_key: usesOwnKey(vault) };
+  if (version !== undefined) body.version = version;
+  return body;
 }
 
 // --- Auth ---
@@ -582,6 +596,7 @@ function lockVault() {
    'history-body', 'share-links-list', 'vault-shares', 'detail-item-icon',
    'custom-fields-list', 'item-attachments-list', 'device-qr-result', 'device-list']
     .forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = ''; });
+  clearIntegrations();
   formAttachments = [];
   FORM_FIELDS.forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
   const extras = document.getElementById('detail-extras');
@@ -1327,6 +1342,8 @@ async function selectTeam(id) {
 // --- Vaults ---
 async function loadVaults() {
   vaults = (await api('GET', '/api/vaults')) || [];
+  // currentVault must not go stale: has_own_key decides which key encrypts.
+  if (currentVault) currentVault = vaults.find(v => v.id === currentVault.id) || currentVault;
 }
 
 async function createVault() {
@@ -1693,9 +1710,7 @@ async function toggleFavorite() {
   const key = await getVaultDecryptionKey(currentVault);
   const dataEnc = await encrypt(key, JSON.stringify(data));
   try {
-    await api('PUT', `/api/vaults/${currentVault.id}/items/${currentItem.id}`, {
-      data_encrypted: dataEnc, version: currentItem.version,
-    });
+    await api('PUT', `/api/vaults/${currentVault.id}/items/${currentItem.id}`, itemBody(currentVault, dataEnc, currentItem.version));
     toast(data.favorite ? t('toast.favoriteAdded') : t('toast.favoriteRemoved'));
     globalIndex = null;
     await loadItems();
@@ -1756,7 +1771,7 @@ async function confirmMoveItem() {
     const dataEnc = await encrypt(targetKey, JSON.stringify(currentItem._data));
     // Create the destination copy first; only delete the source once it exists,
     // so a failure mid-move never loses the item.
-    const created = await api('POST', `/api/vaults/${target.id}/items`, { data_encrypted: dataEnc });
+    const created = await api('POST', `/api/vaults/${target.id}/items`, itemBody(target, dataEnc));
     globalIndex = null;
     if (moveMode === 'copy') {
       toast(t('copyItem.done'));
@@ -1937,9 +1952,7 @@ async function removeCurrentPasskey() {
   try {
     const key = await getVaultDecryptionKey(currentVault);
     const dataEnc = await encrypt(key, JSON.stringify(data));
-    await api('PUT', `/api/vaults/${currentVault.id}/items/${currentItem.id}`, {
-      data_encrypted: dataEnc, version: currentItem.version,
-    });
+    await api('PUT', `/api/vaults/${currentVault.id}/items/${currentItem.id}`, itemBody(currentVault, dataEnc, currentItem.version));
     toast(t('passkey.removed'));
     globalIndex = null;
     await loadItems();
@@ -2209,14 +2222,11 @@ async function saveItem() {
   try {
     let savedItemId = null;
     if (editingItem) {
-      await api('PUT', `/api/vaults/${currentVault.id}/items/${editingItem.id}`, {
-        data_encrypted: dataEnc,
-        version: editingItem.version,
-      });
+      await api('PUT', `/api/vaults/${currentVault.id}/items/${editingItem.id}`, itemBody(currentVault, dataEnc, editingItem.version));
       savedItemId = editingItem.id;
       toast(t('toast.itemUpdated'));
     } else {
-      const newItem = await api('POST', `/api/vaults/${currentVault.id}/items`, { data_encrypted: dataEnc });
+      const newItem = await api('POST', `/api/vaults/${currentVault.id}/items`, itemBody(currentVault, dataEnc));
       if (newItem?.id) savedItemId = newItem.id;
       toast(t('toast.itemSaved'));
     }
@@ -3024,7 +3034,7 @@ async function importItems(parsedItems) {
     for (let i = 0; i < total; i++) {
       try {
         const dataEnc = await encrypt(key, JSON.stringify(parsedItems[i]));
-        await api('POST', `/api/vaults/${currentVault.id}/items`, { data_encrypted: dataEnc });
+        await api('POST', `/api/vaults/${currentVault.id}/items`, itemBody(currentVault, dataEnc));
         imported++;
       } catch (err) {
         errors.push({ title: parsedItems[i].title, error: err.message });
@@ -3673,6 +3683,28 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('btn-tool-watchtower').addEventListener('click', openWatchtower);
   document.getElementById('btn-theme').addEventListener('click', toggleTheme);
   document.getElementById('btn-lock').addEventListener('click', lockVault);
+
+  // Integration keys (CLI, REST gateway, MCP)
+  initIntegrations({
+    api, t, esc, escAttr, icon, toast, openModal, closeModal, formatRelative, loadVaults,
+    locale: getLocale,
+    vaults: () => vaults,
+    vaultName: async (v) => decrypt(await getVaultDecryptionKey(v), v.name_encrypted),
+    secrets: () => ({ masterKey: encKey, privateKey, userId: getCurrentUserId() }),
+    // Creating a key can give personal vaults their own key, which changes
+    // every ciphertext and version we hold for them.
+    onVaultsChanged: async () => {
+      vaultKeyCache = {};
+      globalIndex = null;
+      await loadVaults();
+      if (currentVault) {
+        await loadItems();
+        const open = currentItem && items.find(i => i.id === currentItem.id);
+        if (open) currentItem.version = open.version;
+      }
+      renderSidebar();
+    },
+  });
 
   // Linked devices modal (QR pairing)
   document.getElementById('btn-link-device').addEventListener('click', openDevicesModal);

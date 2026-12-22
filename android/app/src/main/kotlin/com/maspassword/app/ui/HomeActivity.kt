@@ -300,6 +300,9 @@ class HomeActivity : AppCompatActivity() {
         setAutoTotp = findViewById(R.id.set_autototp)
         setAutoLockBtn = findViewById(R.id.set_autolock_btn)
 
+        findViewById<Button>(R.id.set_integrations_btn).setOnClickListener {
+            startActivity(Intent(this, IntegrationKeysActivity::class.java))
+        }
         findViewById<Button>(R.id.set_add_account_btn).setOnClickListener {
             startActivity(Intent(this, LinkActivity::class.java))
         }

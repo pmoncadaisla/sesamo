@@ -32,41 +32,42 @@ public enum JwkToDer {
     /// CRT form, and `SecKeyCreateWithData` needs the full private key anyway.
     /// (fail closed: no CRT-less fallback on iOS.)
     public static func rsaPrivateKeyDer(fromJwkJson jwkJson: String) throws -> Data {
-        guard let jsonData = jwkJson.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: jsonData),
-              let jwk = object as? [String: Any] else {
-            throw CryptoError.invalidJwk("private key blob is not JWK JSON")
-        }
-        return try rsaPrivateKeyDer(fromJwk: jwk)
+        try rsaPrivateKeyDer(fromJwk: parse(jwkJson))
     }
 
     public static func rsaPrivateKeyDer(fromJwk jwk: [String: Any]) throws -> Data {
+        let version = Asn1.integer(magnitude: Data([0x00]))
+        return Asn1.sequence(version + (try integers(["n", "e", "d", "p", "q", "dp", "dq", "qi"], of: jwk)))
+    }
+
+    /// PKCS#1 `RSAPublicKey ::= SEQUENCE { modulus, publicExponent }`.
+    public static func rsaPublicKeyDer(fromJwkJson jwkJson: String) throws -> Data {
+        Asn1.sequence(try integers(["n", "e"], of: parse(jwkJson)))
+    }
+
+    private static func parse(_ jwkJson: String) throws -> [String: Any] {
+        guard let jwk = try? JSONSerialization.jsonObject(with: Data(jwkJson.utf8)) as? [String: Any] else {
+            throw CryptoError.invalidJwk("key is not JWK JSON")
+        }
+        return jwk
+    }
+
+    private static func integers(_ names: [String], of jwk: [String: Any]) throws -> Data {
         let kty = jwk["kty"] as? String ?? ""
         guard kty == "RSA" else {
             throw CryptoError.invalidJwk("unsupported kty '\(kty)' (expected RSA)")
         }
-
-        func param(_ name: String) throws -> Data {
+        var body = Data()
+        for name in names {
             guard let b64u = jwk[name] as? String, !b64u.isEmpty else {
                 throw CryptoError.invalidJwk("missing parameter '\(name)'")
             }
             guard let bytes = Base64URL.decode(b64u), !bytes.isEmpty else {
                 throw CryptoError.invalidJwk("parameter '\(name)' is not base64url")
             }
-            return bytes
+            body.append(Asn1.integer(magnitude: bytes))
         }
-
-        var body = Data()
-        body.append(Asn1.integer(magnitude: Data([0x00])))          // version 0
-        body.append(Asn1.integer(magnitude: try param("n")))
-        body.append(Asn1.integer(magnitude: try param("e")))
-        body.append(Asn1.integer(magnitude: try param("d")))
-        body.append(Asn1.integer(magnitude: try param("p")))
-        body.append(Asn1.integer(magnitude: try param("q")))
-        body.append(Asn1.integer(magnitude: try param("dp")))
-        body.append(Asn1.integer(magnitude: try param("dq")))
-        body.append(Asn1.integer(magnitude: try param("qi")))
-        return Asn1.sequence(body)
+        return body
     }
 }
 

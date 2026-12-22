@@ -13,4 +13,5 @@ tmp/
 .jwt-secret
 /server
 /client
+/sesamo
 /dist/

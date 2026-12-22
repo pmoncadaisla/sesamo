@@ -170,6 +170,18 @@ var routes = map[string]routeSpec{
 	"POST /api/admin/users/:userId/reset-request": {action: "account.reset_requested", params: map[string]string{"userId": "target_user_id"}},
 	"POST /auth/reset/:token/confirm":             {action: "account.reset_confirmed"},
 
+	"POST /api/vaults/:id/rekey":       {action: "vault.rekeyed", params: map[string]string{"id": "vault_id"}},
+	"POST /api/integration-keys":       {action: "integration_key.create"},
+	"DELETE /api/integration-keys/:id": {action: "integration_key.revoke", params: map[string]string{"id": "integration_key_id"}},
+
+	// Integration API. Reads are audited too: a machine pulling a vault is
+	// exactly what the owner wants to find in the trail. The middleware adds
+	// integration_key_id to every one of these.
+	"GET /api/v1/vaults/:id/items":            {action: "integration.items_read", params: map[string]string{"id": "vault_id"}},
+	"POST /api/v1/vaults/:id/items":           {action: "integration.item_created", params: map[string]string{"id": "vault_id"}},
+	"PUT /api/v1/vaults/:id/items/:itemId":    {action: "integration.item_updated", params: map[string]string{"id": "vault_id", "itemId": "item_id"}},
+	"DELETE /api/v1/vaults/:id/items/:itemId": {action: "integration.item_deleted", params: map[string]string{"id": "vault_id", "itemId": "item_id"}},
+
 	"POST /api/devices":       {action: "device.register"},
 	"DELETE /api/devices/:id": {action: "device.revoke", params: map[string]string{"id": "device_id"}},
 }
