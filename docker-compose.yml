@@ -23,7 +23,7 @@ services:
     restart: unless-stopped
 
   app:
-    image: ghcr.io/pmoncadaisla/maspassword:latest
+    image: ghcr.io/pmoncadaisla/sesamo:latest
     build: .
     depends_on:
       db:

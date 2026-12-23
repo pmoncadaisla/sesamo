@@ -1,26 +1,26 @@
-# Sésamo macOS
+# Sésamo for macOS
 
-App nativa de escritorio en SwiftUI para macOS 13+ (universal `arm64` + `x86_64`), con extensión `SesamoAutoFill` (`ASCredentialProviderExtension`) embebida para autocompletado del sistema en Safari y apps nativas. Sustituye al antiguo wrapper Tauri y comparte `MasPasswordCore`, `Shared` y `SharedApp` con la app de iOS.
+Native SwiftUI app for macOS 13+ (universal `arm64` + `x86_64`), with the `SesamoAutoFill` extension (`ASCredentialProviderExtension`) for system AutoFill in Safari and native apps. It replaces the old Tauri wrapper and shares `MasPasswordCore`, `Shared` and `SharedApp` with the iOS app.
 
-## Qué incluye
+## Features
 
-- **Multicuenta simultánea**: varias cuentas (en el mismo servidor o en servidores distintos) conectadas y desbloqueadas a la vez en RAM, con selector abajo a la izquierda, en la barra de menús y en la pantalla de desbloqueo, vista «Todas las cuentas» y migración automática desde cuenta única. Se cierra la sesión de una cuenta desde el selector, el menú Cuenta, Ajustes o la pantalla de desbloqueo: borra sus claves y su caché del Mac y revoca el dispositivo en el servidor.
-- **Bóvedas compartidas y equipos**: crear equipos y bóvedas compartidas, añadir o quitar personas, cambiar su rol, y mover o copiar elementos entre bóvedas.
-- **Interfaz nativa de 3 columnas** (`NavigationSplitView`): categorías (todos, favoritos, inicios de sesión, tarjetas, notas seguras, identidades, passkeys), herramientas y bóvedas personales/compartidas.
-- **Acceso rápido en la barra de menús** (`MenuBarExtra`): desbloqueo, búsqueda, copia rápida de usuario/contraseña/2FA y generador con un clic.
-- **CRUD completo** compatible byte a byte con `web/app.js` (conserva campos desconocidos y passkeys embebidos al editar).
-- **Campos con tipo**: fichero, imagen, JSON, cuenta de servicio de GCP, credenciales de AWS y otros 21, con buscador. Al pegar algo reconocible en las notas propone guardarlo con su tipo.
-- **Iconos de los sitios** en listas y fichas (favicons de Google; no se piden para IP ni nombres de red privada).
-- **Inicio de sesión SSO nativo** (`ASWebAuthenticationSession` → `sesamo://auth/callback`, intercambiado por un `mpd_...` revocable vía `POST /api/devices`) cuando el servidor anuncia `native_sso: true`, además de vinculación por código QR o token pegado. Por defecto apunta a `https://opensesamo.com`.
-- **Caché cifrada offline** y **desbloqueo biométrico opcional** con Touch ID (guarda la clave derivada de 32 bytes en el llavero protegido con `.biometryCurrentSet`, nunca la contraseña maestra). Nota: en compilaciones `.dmg` sin firmar con cuenta Apple Developer, macOS devuelve `-34018` para el Data Protection Keychain; la app degrada limpiamente a contraseña maestra.
-- **Generador** (contraseñas y frases clave) y **auditoría de seguridad local** (débiles, repetidas, sin 2FA).
-- **Claves de API** (`⌘,` › Claves de API): crea y revoca claves para la CLI, la API REST y MCP, y elige qué bóvedas abre cada una. Ver [`docs/integrations.md`](../docs/integrations.md).
-- **Portapapeles temporal y oculto** (`TransientType` + `ConcealedType`, borrado automático tras 45 s si no ha cambiado) y **autobloqueo configurable**.
-- **Atajos**: `⌘N` nuevo elemento, `⌘E` editar, `⌘R` sincronizar, `⌘L` bloquear, `⌘,` ajustes.
+- **Several accounts at once**, on the same server or on different ones, all unlocked together in RAM. Switcher at the bottom left, in the menu bar and on the unlock screen, plus an "All accounts" view. Signing out (from the switcher, the Account menu, Settings or the unlock screen) deletes the account's keys and cache from the Mac and revokes the device on the server.
+- **Shared vaults and teams**: create teams and shared vaults, add or remove people, change their role, and move or copy items between vaults.
+- **Three-column interface** (`NavigationSplitView`): categories (all, favourites, logins, cards, secure notes, identities, passkeys), tools, and personal and shared vaults.
+- **Menu bar access** (`MenuBarExtra`): unlock, search, copy username, password or 2FA code, and generate passwords.
+- **Full editing**, byte-compatible with `web/app.js` (keeps unknown fields and embedded passkeys).
+- **Typed fields**: 26 kinds, including file, image, JSON, GCP service account and AWS credentials, with a searchable picker. Pasting something recognisable into the notes offers to save it with its kind.
+- **Site icons** in lists and items (Google favicons; not requested for IP addresses or private network names).
+- **Native SSO** (`ASWebAuthenticationSession` → `sesamo://auth/callback`, exchanged for a revocable `mpd_...` through `POST /api/devices`) when the server announces `native_sso: true`, or linking with a QR code or pasted token. Default server: `https://opensesamo.com`.
+- **Encrypted offline cache** and **optional Touch ID unlock**, which keeps the derived 32-byte key in the keychain protected with `.biometryCurrentSet` and never the master password. In `.dmg` builds not signed with an Apple Developer account, macOS returns `-34018` for the Data Protection Keychain and the app falls back to the master password.
+- **Generator** (passwords and passphrases) and **local security audit** (weak, reused, missing 2FA).
+- **API keys** (`⌘,` › API keys): create and revoke keys for the CLI, the REST API and MCP, and choose which vaults each one opens. See [`docs/integrations.md`](../docs/integrations.md).
+- **Temporary, concealed clipboard** (`TransientType` + `ConcealedType`, cleared after 45 s if unchanged) and **configurable auto-lock**.
+- **Shortcuts**: `⌘N` new item, `⌘E` edit, `⌘R` sync, `⌘L` lock, `⌘,` settings.
 
-## Compilar desde código
+## Build from source
 
-Requiere Xcode y `xcodegen` (`brew install xcodegen`):
+You need Xcode and `xcodegen` (`brew install xcodegen`):
 
 ```bash
 cd macos
@@ -28,9 +28,9 @@ xcodegen generate
 open Sesamo.xcodeproj
 ```
 
-Para generar el `.dmg` universal sin firmar:
+To build the universal, unsigned `.dmg`:
 
 ```bash
-./macos/scripts/build-dmg.sh v0.18.0
-# deja dist/Sesamo-v0.18.0-macos-universal.dmg y .app.zip
+./macos/scripts/build-dmg.sh vX.Y.Z
+# writes dist/Sesamo-vX.Y.Z-macos-universal.dmg and .app.zip
 ```

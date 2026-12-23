@@ -1,23 +1,23 @@
-# Sésamo — Extensión de Chrome / Edge (MV3)
+# Sésamo for Chrome and Edge
 
-Extensión de navegador Manifest V3 con autocompletado integrado, passkeys (WebAuthn), guardado/actualización de credenciales, TOTP 2FA, tarjetas y generador.
+Manifest V3 extension with autofill, passkeys (WebAuthn), saving and updating of credentials, TOTP, cards and a generator.
 
-## Qué incluye
+## Features
 
-- **Multicuenta simultánea**: varias cuentas (mismo servidor o distintos) vinculadas y desbloqueadas a la vez, selector en la cabecera del popup con vista «Todas las cuentas», gestión en Ajustes y autocompletado/badge/passkeys buscando en todas las cuentas abiertas (mostrando el email de la cuenta en el desplegable).
-- **Servidor por defecto**: `https://opensesamo.com` (configurable; migra automáticamente la URL antigua de Cloud Run).
-- **Autocompletado integrado sin tocar el DOM de la página**: todos los iconos, desplegables, banner de guardado y modales de passkey viven dentro de un **Shadow DOM cerrado** posicionado por coordenadas (`position: fixed`), sin envolver `<input>` en `<div>` (evita romper React/Vue/flex).
-- **Detección en usuario/email, contraseña, `new-password`, OTP y tarjeta**, incluyendo flujos en dos pasos (email primero, contraseña después), Shadow DOM abierto e `iframes` (`all_frames: true`). Navegación por teclado (`↑`/`↓`/`Enter`/`Esc`).
-- **Mínima exposición de secretos**: los listados al content script solo envían metadatos; la contraseña o tarjeta se solicita bajo demanda únicamente tras el clic del usuario y verificando siempre `sender.url` (nunca `msg.url`).
-- **Sesión persistente revocable**: tras iniciar sesión por SSO o SRP, crea un device token `mpd_...` vía `POST /api/devices` y mantiene caché cifrada offline en `chrome.storage.local` (las claves derivadas y descifradas solo viven en memoria / `chrome.storage.session`). Soporta **Bloquear** (mantiene cuenta vinculada) y **Desvincular** (revoca el token en servidor).
-- **Autobloqueo** (`chrome.alarms`), **badge** con el contador de credenciales del sitio activo, **atajos** (`Ctrl+Shift+L` / `⌘+Shift+L` para rellenar, `Ctrl+Shift+Y` / `⌘+Shift+Y` para abrir), **menú contextual**, **autocopia de código 2FA** al rellenar y **lista de sitios donde nunca guardar**.
-- **Claves de API** (Ajustes › Claves de API): crea y revoca claves para la CLI, la API REST y MCP, y elige qué bóvedas abre cada una. Ver [`docs/integrations.md`](../docs/integrations.md).
-- **CRUD completo** desde el popup (logins, tarjetas, notas, identidades) y **generador** de contraseñas y frases clave.
+- **Several accounts at once**, on the same server or on different ones, all unlocked together. Switcher in the popup header with an "All accounts" view. Autofill, the badge and passkeys search every open account, and the drop-down shows each account's email.
+- **Default server**: `https://opensesamo.com` (configurable; the old Cloud Run URL is migrated automatically).
+- **Autofill that leaves the page's DOM alone**: icons, drop-downs, the save banner and passkey dialogs live in a **closed Shadow DOM** placed by coordinates (`position: fixed`). No `<input>` is wrapped, so React, Vue and flex layouts keep working.
+- **Detection** of username, email, password, `new-password`, OTP and card fields, including two-step sign-ins, open Shadow DOM and `iframes` (`all_frames: true`). Keyboard navigation with `↑`, `↓`, `Enter` and `Esc`.
+- **Secrets on demand**: the content script receives only metadata in lists. It gets a password or card after the user clicks, and always after checking `sender.url` (never `msg.url`).
+- **Persistent, revocable session**: after SSO or SRP sign-in it creates an `mpd_...` device token with `POST /api/devices` and keeps an encrypted cache in `chrome.storage.local`. Derived and decrypted keys live only in memory and `chrome.storage.session`. **Lock** keeps the account linked; **Unlink** revokes the token on the server.
+- **Auto-lock** (`chrome.alarms`), a **badge** with the number of logins for the active site, **shortcuts** (`Ctrl+Shift+L` / `⌘+Shift+L` to fill, `Ctrl+Shift+Y` / `⌘+Shift+Y` to open), a **context menu**, the **2FA code copied** after filling, and a **list of sites where it never offers to save**.
+- **API keys** (Settings › API keys): create and revoke keys for the CLI, the REST API and MCP, and choose which vaults each one opens. See [`docs/integrations.md`](../docs/integrations.md).
+- **Full editing** from the popup (logins, cards, notes, identities) and a **generator** of passwords and passphrases.
 
-## Instalar y probar
+## Install and test
 
-1. Abre `chrome://extensions`, activa el modo desarrollador y pulsa **Cargar descomprimida** seleccionando `extension/`.
-2. Tests unitarios (Node 22+):
+1. Open `chrome://extensions` (or `edge://extensions`), turn on developer mode, click **Load unpacked** and choose `extension/`, or the unzipped folder of the release.
+2. Unit tests (Node 22+):
 
 ```bash
 cd extension && node --test ./*.test.mjs
