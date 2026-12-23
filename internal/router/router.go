@@ -265,6 +265,8 @@ func Setup(
 	r.StaticFile("/i18n.js", "web/i18n.js")
 	r.StaticFile("/icons.js", "web/icons.js")
 	r.StaticFile("/attachments.js", "web/attachments.js")
+	r.StaticFile("/fieldkinds.js", "web/fieldkinds.js")
+	r.StaticFile("/fieldeditor.js", "web/fieldeditor.js")
 	r.StaticFile("/sharelink.js", "web/sharelink.js")
 	r.StaticFile("/duplicates.js", "web/duplicates.js")
 	r.StaticFile("/onboarding.js", "web/onboarding.js")
@@ -292,6 +294,7 @@ func Setup(
 		"/duplicates.js": true, "/onboarding.js": true, "/qr.js": true,
 		"/keystore.js": true, "/export.js": true, "/kdbx-read.js": true,
 		"/integration-key.js": true, "/integrations.js": true,
+		"/fieldkinds.js": true, "/fieldeditor.js": true,
 	}
 	r.Use(func(c *gin.Context) {
 		if jsPaths[c.Request.URL.Path] {

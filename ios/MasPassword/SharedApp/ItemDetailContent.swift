@@ -139,12 +139,7 @@ struct ItemDetailView: View {
                     if !d.customFields.isEmpty {
                         sectionBox(title: L10n.s("Campos personalizados", "Custom fields")) {
                             ForEach(Array(d.customFields.enumerated()), id: \.offset) { idx, cf in
-                                let lbl = cf.label.isEmpty ? L10n.s("Campo", "Field") : cf.label
-                                if cf.hidden {
-                                    secretField(lbl, cf.value, id: "cf-\(idx)", item: item, audit: "custom")
-                                } else {
-                                    plainField(lbl, cf.value, copy: true)
-                                }
+                                customField(cf, idx: idx, item: item)
                             }
                         }
                     }
@@ -180,17 +175,10 @@ struct ItemDetailView: View {
                         }
                     }
 
-                    if !d.attachments.isEmpty {
+                    if !d.looseAttachments.isEmpty {
                         sectionBox(title: L10n.s("Adjuntos", "Attachments")) {
-                            ForEach(Array(d.attachments.enumerated()), id: \.offset) { _, att in
-                                HStack {
-                                    Image(systemName: "paperclip").foregroundStyle(.secondary)
-                                    Text(att.name)
-                                    Spacer()
-                                    Text(ByteCountFormatter.string(fromByteCount: att.size, countStyle: .file))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
+                            ForEach(Array(d.looseAttachments.enumerated()), id: \.offset) { _, att in
+                                AttachmentRow(attachment: att)
                                 .padding(12)
                                 .background(fieldBackground)
                             }
@@ -272,7 +260,62 @@ struct ItemDetailView: View {
         }
     }
 
-    private func plainField(_ label: String, _ value: String, copy: Bool = false, mono: Bool = false) -> some View {
+    /// A custom field, shown according to its kind.
+    @ViewBuilder
+    private func customField(_ cf: CustomField, idx: Int, item: DecryptedItem) -> some View {
+        let kind = cf.fieldKind
+        let label = cf.label.isEmpty ? L10n.s("Campo", "Field") : cf.label
+        let file = kind.ext.isEmpty ? "" : "\(label).\(kind.ext)"
+        if kind.isFile {
+            if let att = item.data.attachments.first(where: { $0.name == cf.value }) {
+                AttachmentRow(attachment: att, label: label)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(fieldBackground)
+            } else {
+                plainField(label, L10n.s("Falta el fichero \(cf.value)", "The file \(cf.value) is missing"))
+            }
+        } else if let parts = FieldValue.parts(of: cf.value, kind: kind.id) {
+            HStack {
+                Label(label, systemImage: kind.icon).font(.callout.weight(.semibold))
+                Spacer()
+                Button { appState.copy(cf.value, sensitive: true, auditItem: item, auditField: "custom") } label: {
+                    Image(systemName: "doc.on.doc")
+                }
+                .buttonStyle(.borderless)
+                if !file.isEmpty { saveButton(file, cf.value, item: item) }
+            }
+            .padding(14)
+            .background(fieldBackground)
+            ForEach(kind.parts, id: \.name) { part in
+                if let value = parts[part.name], !value.isEmpty {
+                    if part.secret {
+                        secretField(part.label, value, id: "cf-\(idx)-\(part.name)", item: item, audit: "custom")
+                    } else {
+                        plainField(part.label, value, copy: true, mono: true)
+                    }
+                }
+            }
+        } else {
+            ForEach(FieldValue.summary(of: cf.value, kind: kind.id), id: \.name) { entry in
+                plainField(entry.name, entry.value, copy: true, mono: true)
+            }
+            if cf.hidden {
+                secretField(label, cf.value, id: "cf-\(idx)", item: item, audit: "custom", file: file)
+            } else {
+                plainField(label, cf.value, copy: true, mono: kind.multiline && kind.id != "multiline", file: file,
+                           link: kind.id == "url" ? resolvedUrl(cf.value) : nil)
+            }
+        }
+    }
+
+    private func saveButton(_ name: String, _ value: String, item: DecryptedItem? = nil) -> some View {
+        SaveFileButton(name: name, content: { Data(value.utf8) }) {
+            if let item { appState.reportAudit(action: "item.secret_copied", item: item, field: "custom") }
+        }
+    }
+
+    private func plainField(_ label: String, _ value: String, copy: Bool = false, mono: Bool = false, file: String = "", link: URL? = nil) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 3) {
                 Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -281,6 +324,11 @@ struct ItemDetailView: View {
                     .textSelection(.enabled)
             }
             Spacer()
+            if let link {
+                Button { openURL(link) } label: { Image(systemName: "safari") }
+                    .buttonStyle(.borderless)
+            }
+            if !file.isEmpty { saveButton(file, value) }
             if copy {
                 Button { appState.copy(value, label: label, sensitive: false) } label: {
                     Image(systemName: "doc.on.doc")
@@ -292,7 +340,7 @@ struct ItemDetailView: View {
         .background(fieldBackground)
     }
 
-    private func secretField(_ label: String, _ value: String, id: String, item: DecryptedItem, audit: String, colored: Bool = false) -> some View {
+    private func secretField(_ label: String, _ value: String, id: String, item: DecryptedItem, audit: String, colored: Bool = false, file: String = "") -> some View {
         let revealed = revealedFields.contains(id)
         return HStack {
             VStack(alignment: .leading, spacing: 3) {
@@ -319,6 +367,8 @@ struct ItemDetailView: View {
                 Image(systemName: revealed ? "eye.slash" : "eye")
             }
             .buttonStyle(.borderless)
+
+            if !file.isEmpty { saveButton(file, value, item: item) }
 
             Button {
                 appState.copy(value, sensitive: true, auditItem: item, auditField: audit)

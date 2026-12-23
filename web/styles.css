@@ -522,7 +522,9 @@ svg.icon { vertical-align: -0.155em; flex-shrink: 0; }
   border-color: var(--accent);
   box-shadow: var(--ring);
 }
-.search-input::placeholder { color: var(--text4); }
+.search-input::placeholder, textarea::placeholder { color: var(--text4); }
+textarea { resize: vertical; min-height: 64px; line-height: 1.45; }
+textarea.mono { font-family: var(--mono); font-size: 12.5px; }
 
 /* --- Shared-with chips under the search --- */
 .vault-shares {
@@ -914,8 +916,15 @@ svg.icon { vertical-align: -0.155em; flex-shrink: 0; }
 .field-value {
   font-size: 14px;
   word-break: break-all;
+  white-space: pre-wrap;
+  max-height: 320px;
+  overflow-y: auto;
   color: var(--text);
 }
+.field-image { display: block; max-width: 100%; max-height: 260px; margin: 6px 0; border-radius: var(--r-sm); background: var(--surface-2); }
+.field-group { margin: 6px 0; }
+.field-group-title { display: flex; align-items: center; gap: 6px; padding: 8px 0 2px; font-size: 13px; font-weight: 600; color: var(--text2); }
+.field-group-title > span { flex: 1; }
 .field-value.mono { font-family: var(--mono); font-size: 13.5px; }
 .field-value.masked { color: var(--text4); letter-spacing: 2px; font-family: var(--mono); }
 .field-value.link { color: var(--accent-ink); text-decoration: none; }
@@ -1069,7 +1078,7 @@ svg.icon { vertical-align: -0.155em; flex-shrink: 0; }
   color: var(--text2);
 }
 
-input {
+input, textarea {
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--r-md);
@@ -1081,7 +1090,7 @@ input {
   width: 100%;
   font-family: inherit;
 }
-input:focus { border-color: var(--accent); box-shadow: var(--ring); }
+input:focus, textarea:focus { border-color: var(--accent); box-shadow: var(--ring); }
 input::placeholder { color: var(--text4); }
 
 input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width: auto; }
@@ -1162,9 +1171,89 @@ input[type="range"] { accent-color: var(--accent); padding: 0; border: none; box
 
 /* --- Custom fields --- */
 .custom-fields-list { display: flex; flex-direction: column; gap: 6px; }
-.cf-row { display: flex; gap: 6px; align-items: center; }
-.cf-row .cf-label { flex: 2; min-width: 0; }
-.cf-row .cf-value { flex: 3; min-width: 0; }
+.cf-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+.cf-head { display: flex; gap: 6px; align-items: center; }
+.cf-head .cf-label { flex: 1; min-width: 0; padding: 6px 10px; font-size: 13px; }
+.cf-icon { display: inline-flex; flex-shrink: 0; }
+.cf-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 45%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--r-xs);
+  background: var(--surface-2);
+  color: var(--text2);
+  font: 550 12px var(--font);
+  cursor: pointer;
+}
+.cf-kind > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-kind:hover { background: var(--hover); color: var(--text); }
+.cf-kind:focus-visible { outline: none; box-shadow: var(--ring); }
+.cf-body { display: flex; flex-direction: column; gap: 2px; }
+.cf-parts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.cf-parts label { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 11px; font-weight: 550; color: var(--text3); }
+.cf-parts input { padding: 6px 10px; font: 13px var(--mono); }
+.cf-file { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.cf-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text2); }
+.cf-file .cf-file-btn { margin-top: 0; }
+.cf-thumb { width: 40px; height: 40px; object-fit: contain; border-radius: var(--r-xs); background: var(--surface-2); }
+.cf-suggest {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 10px;
+  border-radius: var(--r-sm);
+  background: var(--accent-tint);
+  color: var(--accent-ink);
+  font-size: 12.5px;
+}
+.cf-suggest > span:nth-child(2) { flex: 1; min-width: 0; }
+
+/* --- Field kind picker --- */
+.kind-picker {
+  position: fixed;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  width: min(300px, calc(100vw - 16px));
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+}
+.kind-search { display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--border); color: var(--text3); }
+.kind-search input, .kind-search input:focus { padding: 10px 0; border: none !important; border-radius: 0; background: none; box-shadow: none !important; outline: none !important; }
+.kind-list { overflow-y: auto; padding: 4px; }
+.kind-group { padding: 8px 8px 3px; font-size: 11px; font-weight: 600; color: var(--text3); }
+.kind-option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 8px;
+  border: none;
+  border-radius: var(--r-xs);
+  background: none;
+  color: var(--text);
+  font: 13.5px var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+.kind-option .cf-icon { color: var(--text3); }
+.kind-option:hover { background: var(--hover); }
+.kind-option[aria-selected="true"] { background: var(--accent-tint); color: var(--accent-ink); }
+.kind-empty { padding: 14px 8px; font-size: 13px; color: var(--text3); }
+
 .cf-hidden-toggle {
   position: relative;
   display: inline-flex;

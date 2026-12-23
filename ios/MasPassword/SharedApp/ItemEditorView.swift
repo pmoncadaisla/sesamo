@@ -30,16 +30,11 @@ struct ItemEditorView: View {
     @State private var idPhone: String = ""
     @State private var idAddress: String = ""
     @State private var idCompany: String = ""
-    private struct EditableField: Identifiable {
-        let id = UUID()
-        var label: String
-        var value: String
-        var hidden: Bool
-    }
-
     @State private var notes: String = ""
     @State private var tagsText: String = ""
     @State private var customFields: [EditableField] = []
+    @State private var looseAttachments: [Attachment] = []
+    @State private var pasted: Pasted?
     @State private var saving = false
     @State private var errorMessage: String?
 
@@ -135,6 +130,10 @@ struct ItemEditorView: View {
                 Section(L10n.s("Notas", "Notes")) {
                     TextEditor(text: $notes)
                         .frame(minHeight: 80)
+                        .onChange(of: notes) { [notes] new in noticePaste(from: notes, to: new) }
+                    if let pasted {
+                        SuggestionRow(name: pasted.kind.map(L10n.kindName) ?? "TOTP", onAccept: acceptPasted) { self.pasted = nil }
+                    }
                 }
 
                 Section(L10n.s("Etiquetas", "Tags")) {
@@ -146,24 +145,12 @@ struct ItemEditorView: View {
 
                 Section(L10n.s("Campos personalizados", "Custom fields")) {
                     ForEach($customFields) { $field in
-                        HStack {
-                            TextField(L10n.s("Etiqueta", "Label"), text: $field.label)
-                            TextField(L10n.s("Valor", "Value"), text: $field.value)
-                            Toggle("", isOn: $field.hidden)
-                                .labelsHidden()
-                                .help(L10n.s("Ocultar valor", "Hide value"))
-                            Button(role: .destructive) {
-                                let targetId = field.id
-                                customFields.removeAll { $0.id == targetId }
-                            } label: {
-                                Image(systemName: "minus.circle.fill")
-                            }
-                            .buttonStyle(.borderless)
-                        }
+                        let id = field.id
+                        CustomFieldRow(field: $field, canAddFile: canAddFile,
+                                       onRemove: { customFields.removeAll { $0.id == id } },
+                                       onError: { errorMessage = $0 })
                     }
-                    Button {
-                        customFields.append(EditableField(label: "", value: "", hidden: false))
-                    } label: {
+                    KindPickerButton(onPick: { customFields.append(EditableField(kind: $0)) }) {
                         Label(L10n.s("Añadir campo", "Add field"), systemImage: "plus.circle")
                     }
                 }
@@ -197,6 +184,58 @@ struct ItemEditorView: View {
         .onAppear { populate() }
     }
 
+    /// Something recognisable pasted into the notes. Without a kind it is a
+    /// TOTP secret, which goes to the login's own field.
+    private struct Pasted {
+        let text: String
+        let kind: FieldKind?
+    }
+
+    /// TextEditor does not say what was pasted: it is the text that appeared at
+    /// once between what was already there.
+    private func noticePaste(from old: String, to new: String) {
+        guard new.count > old.count + 8 else {
+            if let pasted, !new.contains(pasted.text) { self.pasted = nil }
+            return
+        }
+        let prefix = new.commonPrefix(with: old, options: .literal)
+        let rest = old.dropFirst(prefix.count)
+        var suffix = 0
+        for (a, b) in zip(rest.reversed(), new.dropFirst(prefix.count).reversed()) {
+            if a != b { break }
+            suffix += 1
+        }
+        let text = String(new.dropFirst(prefix.count).dropLast(suffix)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let id = FieldValue.detect(text)
+        if id == FieldValue.totp {
+            pasted = type == ItemData.typeLogin && totpSecret.isEmpty ? Pasted(text: text, kind: nil) : nil
+        } else {
+            pasted = id.flatMap(FieldKind.with(id:)).flatMap { $0.weak ? nil : Pasted(text: text, kind: $0) }
+        }
+    }
+
+    private func acceptPasted() {
+        guard let pasted else { return }
+        self.pasted = nil
+        if let range = notes.range(of: pasted.text, options: .backwards) {
+            let before = notes[..<range.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+            let after = notes[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+            notes = [before, after].filter { !$0.isEmpty }.joined(separator: "\n")
+        }
+        if let kind = pasted.kind {
+            customFields.append(EditableField(kind: kind, value: pasted.text))
+        } else {
+            totpSecret = pasted.text
+        }
+    }
+
+    private func canAddFile(replacing: Bool) -> Bool {
+        let used = looseAttachments.count + customFields.filter { $0.attachment != nil }.count - (replacing ? 1 : 0)
+        if used < Attachment.maxPerItem { return true }
+        errorMessage = L10n.s("Máximo \(Attachment.maxPerItem) adjuntos por elemento", "At most \(Attachment.maxPerItem) attachments per item")
+        return false
+    }
+
     private func populate() {
         if let existing {
             let d = existing.data
@@ -222,7 +261,8 @@ struct ItemEditorView: View {
             idCompany = d.idCompany
             notes = d.notes
             tagsText = d.tags.joined(separator: ", ")
-            customFields = d.customFields.map { EditableField(label: $0.label, value: $0.value, hidden: $0.hidden) }
+            customFields = d.customFields.map { EditableField($0, attachments: d.attachments) }
+            looseAttachments = d.looseAttachments
         } else {
             let vaults = appState.visibleVaults
             vaultId = defaultVaultId
@@ -236,6 +276,7 @@ struct ItemEditorView: View {
         saving = true
         defer { saving = false }
         let tags = tagsText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let stored = EditableField.stored(customFields, loose: looseAttachments)
         let data = ItemData(
             type: type,
             title: title.trimmingCharacters(in: .whitespaces),
@@ -248,8 +289,8 @@ struct ItemEditorView: View {
             pwChangedAt: existing?.data.pwChangedAt,
             tags: tags,
             favorite: favorite,
-            customFields: customFields.map { CustomField(label: $0.label, value: $0.value, hidden: $0.hidden) },
-            attachments: existing?.data.attachments ?? [],
+            customFields: stored.fields,
+            attachments: stored.attachments,
             passkey: existing?.data.passkey,
             cardHolder: cardHolder.trimmingCharacters(in: .whitespaces),
             cardNumber: cardNumber.trimmingCharacters(in: .whitespaces),

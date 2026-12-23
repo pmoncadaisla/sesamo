@@ -79,6 +79,23 @@ curl -H "Authorization: Bearer $SESAMO_KEY" "https://opensesamo.com/v1/items?sea
 
 The server decrypts to answer. See [Security model](#security-model) before choosing it over `sesamo serve`.
 
+### Kinds of custom field
+
+A custom field can say what it holds in `kind`: `gcp_service_account`, `aws_credentials`, `ssh_private_key`, `json`, `env`... The OpenAPI document has the list. The value is always in the format of the tool that reads it, so it can go straight to a file:
+
+```bash
+sesamo read "sesamo://Infra/Deployer/Service account" > key.json
+```
+
+A `file` or `image` field has the file name as its value and its content, in base64, in `data`, which is only for writing:
+
+```bash
+curl -X PATCH -H "Authorization: Bearer $SESAMO_KEY" http://127.0.0.1:7373/v1/items/ID \
+  -d '{"custom_fields":[{"label":"Certificate","kind":"file","value":"client.p12","data":"MIIK..."}]}'
+```
+
+`sesamo read` writes the bytes of the file. REST and MCP return binary content in base64, with `"encoding": "base64"`. In REST, `custom_fields` replaces the whole list; send back the fields you want to keep.
+
 ## MCP
 
 Hosted, with nothing to install:

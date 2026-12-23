@@ -1,0 +1,306 @@
+{
+  "kinds": [
+    "text",
+    "password",
+    "multiline",
+    "url",
+    "file",
+    "image",
+    "email",
+    "phone",
+    "date",
+    "json",
+    "env",
+    "certificate",
+    "gcp_service_account",
+    "aws_credentials",
+    "azure_credentials",
+    "kubeconfig",
+    "api_token",
+    "ssh_private_key",
+    "ssh_public_key",
+    "private_key",
+    "pgp_key",
+    "jwt",
+    "connection_string",
+    "iban",
+    "wifi",
+    "seed_phrase"
+  ],
+  "detect": [
+    {
+      "kind": "gcp_service_account",
+      "value": [
+        "{\n  \"type\": \"service_account\",\n  \"project_id\": \"demo\",\n  \"private_key_id\": \"abc\",\n  \"private_key\": \"not-a-key\",\n  \"client_email\": \"bot@demo.iam.gserviceaccount.com\"\n}"
+      ]
+    },
+    {
+      "kind": "json",
+      "value": [
+        "{\"type\":\"service_account\"}"
+      ]
+    },
+    {
+      "kind": "json",
+      "value": [
+        "{\"a\":1}"
+      ]
+    },
+    {
+      "kind": "json",
+      "value": [
+        "[1,2]"
+      ]
+    },
+    {
+      "kind": null,
+      "value": [
+        "{}"
+      ]
+    },
+    {
+      "kind": null,
+      "value": [
+        "{not json}"
+      ]
+    },
+    {
+      "kind": "aws_credentials",
+      "value": [
+        "[default]\naws_access_key_id = AKIAIOSFODNN7EXAMPLE\naws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\n"
+      ]
+    },
+    {
+      "kind": "aws_credentials",
+      "value": [
+        "[default]\naws_access_key_id = AKIAIOSFODNN7EXAMPLE\naws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\nregion = eu-west-1\n"
+      ]
+    },
+    {
+      "kind": "aws_credentials",
+      "value": [
+        "export AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\nexport AWS_SECRET_ACCESS_KEY=\"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\""
+      ]
+    },
+    {
+      "kind": "aws_credentials",
+      "value": [
+        "{\"AccessKey\":{\"UserName\":\"ci\",\"AccessKeyId\":\"AKIAIOSFODNN7EXAMPLE\",\"SecretAccessKey\":\"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\",\"Status\":\"Active\"}}"
+      ]
+    },
+    {
+      "kind": "aws_credentials",
+      "value": [
+        "Access key ID,Secret access key\r\nAKIAIOSFODNN7EXAMPLE,wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\r\n"
+      ]
+    },
+    {
+      "kind": "env",
+      "value": [
+        "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\nAWS_SECRET_ACCESS_KEY=x\nDB_HOST=db"
+      ]
+    },
+    {
+      "kind": null,
+      "value": [
+        "[default]\naws_access_key_id = AKIAIOSFODNN7EXAMPLE\naws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\n[other]\naws_access_key_id = x\n"
+      ]
+    },
+    {
+      "kind": "azure_credentials",
+      "value": [
+        "{\"appId\":\"a\",\"displayName\":\"ci\",\"password\":\"p\",\"tenant\":\"t\"}"
+      ]
+    },
+    {
+      "kind": "env",
+      "value": [
+        "# comment\nDB_HOST=db\nexport DB_PASS='a b'\n"
+      ]
+    },
+    {
+      "kind": null,
+      "value": [
+        "DB_HOST=db"
+      ]
+    },
+    {
+      "kind": null,
+      "value": [
+        "Remember:\nDB_HOST=db"
+      ]
+    },
+    {
+      "kind": "kubeconfig",
+      "value": [
+        "apiVersion: v1\nkind: Config\nclusters:\n- name: demo\n  cluster:\n    server: https://k8s.example.com\ncurrent-context: demo\n"
+      ]
+    },
+    {
+      "kind": "ssh_private_key",
+      "value": [
+        "-----BEGIN OPENSSH PRIVATE KEY-----",
+        "\nAAAA\n",
+        "-----END OPENSSH PRIVATE KEY-----"
+      ]
+    },
+    {
+      "kind": "private_key",
+      "value": [
+        "-----BEGIN RSA PRIVATE KEY-----",
+        "\nAAAA\n",
+        "-----END RSA PRIVATE KEY-----"
+      ]
+    },
+    {
+      "kind": "private_key",
+      "value": [
+        "-----BEGIN PRIVATE KEY-----",
+        "\nAAAA\n",
+        "-----END PRIVATE KEY-----"
+      ]
+    },
+    {
+      "kind": "certificate",
+      "value": [
+        "-----BEGIN CERTIFICATE-----",
+        "\nAAAA\n",
+        "-----END CERTIFICATE-----"
+      ]
+    },
+    {
+      "kind": "pgp_key",
+      "value": [
+        "-----BEGIN PGP PRIVATE KEY BLOCK-----",
+        "\nAAAA\n",
+        "-----END PGP PRIVATE KEY BLOCK-----"
+      ]
+    },
+    {
+      "kind": "ssh_public_key",
+      "value": [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDEMO demo@example.com"
+      ]
+    },
+    {
+      "kind": "jwt",
+      "value": [
+        "eyJhbGciOiAiSFMyNTYifQ.eyJpc3MiOiAiaHR0cHM6Ly9pc3N1ZXIuZXhhbXBsZSIsICJleHAiOiAxODAwMDAwMDAwfQ",
+        ".c2ln"
+      ]
+    },
+    {
+      "kind": "api_token",
+      "value": [
+        "ghp_",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      ]
+    },
+    {
+      "kind": "api_token",
+      "value": [
+        "sk-ant-",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      ]
+    },
+    {
+      "kind": "api_token",
+      "value": [
+        "https://hooks.slack.com/",
+        "services/T0/B0/x"
+      ]
+    },
+    {
+      "kind": "api_token",
+      "value": [
+        "123456789:",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      ]
+    },
+    {
+      "kind": "connection_string",
+      "value": [
+        "postgres://app:",
+        "pw@db.example.com:5432/main?sslmode=require"
+      ]
+    },
+    {
+      "kind": "connection_string",
+      "value": [
+        "redis://localhost:6379/0"
+      ]
+    },
+    {
+      "kind": "iban",
+      "value": [
+        "ES91 2100 0418 4502 0005 1332"
+      ]
+    },
+    {
+      "kind": null,
+      "value": [
+        "ES92 2100 0418 4502 0005 1332"
+      ]
+    },
+    {
+      "kind": "wifi",
+      "value": [
+        "WIFI:T:WPA;S:Casa\\;1;P:secreta;;"
+      ]
+    },
+    {
+      "kind": "totp",
+      "value": [
+        "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP"
+      ]
+    },
+    {
+      "kind": "url",
+      "value": [
+        "https://example.com/path?a=1"
+      ]
+    },
+    {
+      "kind": "email",
+      "value": [
+        "ana@example.com"
+      ]
+    },
+    {
+      "kind": null,
+      "value": [
+        ""
+      ]
+    },
+    {
+      "kind": null,
+      "value": [
+        "hola"
+      ]
+    },
+    {
+      "kind": null,
+      "value": [
+        "Call Ana at https://example.com tomorrow"
+      ]
+    },
+    {
+      "kind": null,
+      "value": [
+        "correct horse battery staple"
+      ]
+    },
+    {
+      "kind": null,
+      "value": [
+        "line one\nline two"
+      ]
+    },
+    {
+      "kind": null,
+      "value": [
+        "http://localhost"
+      ]
+    }
+  ]
+}

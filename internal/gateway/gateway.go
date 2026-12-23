@@ -25,7 +25,7 @@ var openAPI []byte
 
 const (
 	localURL = "http://127.0.0.1:7373" // the server listed in openapi.json
-	maxBody  = 1 << 20
+	maxBody  = 4 << 20                 // a 2 MB file in base64, with room to spare
 )
 
 // OTP is a current one-time code and the seconds it has left.
@@ -101,7 +101,12 @@ func New(o Options) http.Handler {
 	})
 	handle("GET /v1/resolve", 200, func(r *http.Request, c *sesamo.Client) (any, error) {
 		value, err := c.Resolve(r.Context(), r.URL.Query().Get("ref"))
-		return map[string]string{"value": value}, err
+		text, encoding := sesamo.Printable(value)
+		out := map[string]string{"value": text}
+		if encoding != "" {
+			out["encoding"] = encoding
+		}
+		return out, err
 	})
 	handle("POST /v1/vaults/{vault}/items", 201, func(r *http.Request, c *sesamo.Client) (any, error) {
 		change, err := readChange(r)
