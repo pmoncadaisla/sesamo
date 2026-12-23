@@ -1,337 +1,341 @@
 # Sésamo
 
-[![Release](https://github.com/pmoncadaisla/maspassword/actions/workflows/release.yml/badge.svg)](https://github.com/pmoncadaisla/maspassword/actions/workflows/release.yml)
-[![Latest release](https://img.shields.io/github/v/release/pmoncadaisla/maspassword)](https://github.com/pmoncadaisla/maspassword/releases/latest)
+[![Release](https://github.com/pmoncadaisla/sesamo/actions/workflows/release.yml/badge.svg)](https://github.com/pmoncadaisla/sesamo/actions/workflows/release.yml)
+[![Latest release](https://img.shields.io/github/v/release/pmoncadaisla/sesamo)](https://github.com/pmoncadaisla/sesamo/releases/latest)
 
-Sésamo (antes MasPassword) es un gestor de contrasenas zero-knowledge con cifrado extremo a extremo. Las contrasenas se cifran en el cliente antes de enviarse al servidor, lo que garantiza que ni siquiera los administradores del sistema pueden acceder a los datos en texto plano.
+Sésamo (formerly MasPassword) is a zero-knowledge password manager with end-to-end encryption. The apps encrypt every item before sending it, so the server stores ciphertext that its administrators cannot read. The hosted API is the one exception, and it is off by default: see [Integrations](#integrations-cli-rest-and-mcp).
 
-## Instalacion rapida (Docker)
+Use it at [opensesamo.com](https://opensesamo.com) or run your own server.
+
+## Platforms
+
+| Platform | Client | Requirements | Install |
+|---|---|---|---|
+| Web | Installable PWA, works offline | Any modern browser | [opensesamo.com/app](https://opensesamo.com/app) or your own server |
+| Chrome, Edge | Manifest V3 extension with autofill and passkeys | Developer mode | `.zip` in [Releases](https://github.com/pmoncadaisla/sesamo/releases/latest) |
+| macOS | Native app with menu bar access and system AutoFill | macOS 13+, Apple Silicon or Intel | `.dmg` in [Releases](https://github.com/pmoncadaisla/sesamo/releases/latest) |
+| iPhone, iPad | Native app with system AutoFill | iOS or iPadOS 16+ | Build with Xcode and an Apple Developer account: [`ios/README.md`](ios/README.md) |
+| Android | Native app with system autofill | Android 8+ | `.apk` in [Releases](https://github.com/pmoncadaisla/sesamo/releases/latest) |
+| Linux, macOS, Windows | `sesamo` command line, with a local REST API and MCP server | amd64 or arm64 (Windows: amd64) | `.tar.gz` in [Releases](https://github.com/pmoncadaisla/sesamo/releases/latest) |
+| REST and MCP clients | Hosted API, nothing to install | An API key | `https://opensesamo.com/v1` and `https://opensesamo.com/mcp` |
+| Server | Docker image with PostgreSQL | linux/amd64 or linux/arm64 | [Docker](#server-docker) or [Google Cloud](#google-cloud-cloud-run-and-cloud-sql) |
+
+The apps are not in the Chrome Web Store, the App Store or Google Play.
+
+## Quick start with Docker
 
 ```bash
-git clone https://github.com/pmoncadaisla/maspassword.git && cd maspassword
+git clone https://github.com/pmoncadaisla/sesamo.git && cd sesamo
 JWT_SECRET=$(openssl rand -hex 32) docker compose up -d
-# abre http://localhost:8080
+# open http://localhost:8080
 ```
 
-Levanta PostgreSQL y el servidor (imagen multi-arch amd64/arm64) con las migraciones aplicadas. App de escritorio para macOS y extension de Chrome: en [Releases](https://github.com/pmoncadaisla/maspassword/releases/latest). Detalles en [Instalacion](#instalacion).
+This starts PostgreSQL and the server and applies the migrations.
 
-## Caracteristicas
+## Features
 
-- **Zero-Knowledge:** el servidor nunca tiene acceso a las credenciales en texto plano.
-- **Autenticacion SRP-6a:** protocolo Secure Remote Password que evita transmitir la contrasena por la red.
-- **Equipos y boveda compartida:** comparte bovedas con otros usuarios mediante claves RSA cifradas por usuario.
-- **PWA:** aplicacion web instalable con soporte offline via Service Worker.
-- **Integraciones:** CLI, API REST y servidor MCP con claves que solo abren las bovedas elegidas. Ver [Integraciones](#integraciones-cli-rest-y-mcp).
-- **Extension de navegador:** autocompletado de credenciales (Manifest V3, compatible con Chrome/Edge).
-- **Versionado de items:** control de versiones para evitar conflictos en actualizaciones concurrentes.
-- **Exportacion interoperable:** descarga la boveda como `.kdbx` (KeePass 4, cifrado con su propia contrasena), CSV o JSON. El descifrado y el cifrado del fichero ocurren en el navegador; el servidor solo ve texto cifrado.
-- **Importacion:** desde 1Password (.csv, .1pif) y desde bases de datos KeePass (.kdbx 3.1 y 4.x, incluidas las cifradas con Argon2 — implementado en JS puro porque WebCrypto no lo trae). El fichero se descifra localmente y los items se recifran con la clave de la boveda.
-- **Mover y copiar items entre bovedas:** el item se vuelve a cifrar con la clave de destino, util cuando algo personal pasa a ser del equipo.
-- **Borrado de bovedas:** el propietario (o un admin del equipo) puede eliminar una boveda con confirmacion escribiendo su nombre; items, historial, claves y comparticiones caen en cascada.
-- **Anti-enumeracion:** respuestas ficticias ante emails invalidos para prevenir la enumeracion de usuarios.
-- **Auditoria estructurada:** cada accion relevante (logins, creacion/edicion/borrado de items y bovedas, comparticiones, exports, visualizacion de secretos) emite una linea JSON por stdout con quien/que/cuando/desde donde — solo metadatos, nunca contenido. En Cloud Run acaban en Cloud Logging listas para consultar o exportar a BigQuery.
+- **Zero-knowledge:** items are encrypted and decrypted on the client.
+- **SRP-6a login:** the master password never travels over the network.
+- **Teams and shared vaults:** each vault key is encrypted separately for every member with their RSA key.
+- **Several accounts at once** in the native apps and the extension, on the same server or on different ones.
+- **Autofill** in Chrome, Edge, macOS, iOS and Android.
+- **Typed fields:** 26 kinds of custom field, including files, images, JSON, SSH keys, GCP service accounts and AWS credentials. The web, macOS and iOS editors have a searchable picker and suggest a kind when you paste something they recognise. Android keeps and shows the kinds but cannot choose them yet.
+- **Integrations:** CLI, REST API and MCP server with keys that only open the vaults you choose.
+- **Item versions:** history, and conflict detection when two clients edit the same item.
+- **Import:** 1Password (`.csv`, `.1pif`) and KeePass (`.kdbx` 3.1 and 4.x, Argon2 included). The file is decrypted locally and the items are re-encrypted with the vault key.
+- **Export:** `.kdbx` (KeePass 4, encrypted with its own password), CSV or JSON, generated in the browser.
+- **Move and copy between vaults:** the item is re-encrypted with the key of the destination vault.
+- **Vault deletion:** the owner or a team admin confirms by typing the vault name. Items, history, keys and shares are deleted with it.
+- **Anti-enumeration:** unknown emails get plausible fake answers.
+- **Audit log:** one JSON line per relevant action, with metadata only. See [Audit](#audit).
 
-## Instalacion
+## Installation
 
-Los binarios se publican en [Releases](https://github.com/pmoncadaisla/maspassword/releases) y la imagen Docker en GHCR. GitHub Actions los genera al pushear un tag `v*` (ver `.github/workflows/release.yml`). Como el cifrado es de extremo a extremo, publicar binarios e imagenes no expone nada: el servidor solo maneja datos cifrados.
-
-### App de escritorio (macOS)
-
-App nativa SwiftUI (universal Apple Silicon + Intel) con acceso rápido en la barra de menús, Touch ID opcional, caché offline y extensión de autorrelleno (`SesamoAutoFill`). Ver [`macos/README.md`](macos/README.md).
-
-1. Descarga `Sesamo-<version>-macos-universal.dmg` desde Releases.
-2. Abre el `.dmg` y arrastra `Sesamo.app` a Aplicaciones.
-3. El binario no va firmado con certificado de Apple Developer, así que Gatekeeper lo bloquea la primera vez: `xattr -cr /Applications/Sesamo.app`.
-4. Inicia sesión con SSO o vincula con el código QR desde `https://opensesamo.com` (u otro servidor propio).
-
-Cada release incluye `SHA256SUMS.txt` para verificar la descarga: `shasum -a 256 -c SHA256SUMS.txt --ignore-missing`.
-
-### Apps móviles (iOS y Android)
-
-- **iOS / iPadOS** ([`ios/README.md`](ios/README.md)): app nativa SwiftUI + extensión AutoFill compartiendo `MasPasswordCore` y `Shared` con macOS. Requiere firma con cuenta Apple Developer (`cd ios && xcodegen generate`).
-- **Android** ([`android/README.md`](android/README.md)): app nativa Kotlin (Material 3) + `AutofillService` con sugerencias inline de teclado (Android 11+), `SaveInfo`, desbloqueo biométrico vinculado a Keystore y caché cifrada offline. El APK debug se publica en cada release.
-
-### Extensión de Chrome
-
-Ver [`extension/README.md`](extension/README.md). Autocompletado integrado en Shadow DOM cerrado (usuario/email, contraseña, OTP y tarjetas), passkeys WebAuthn, guardado/actualización, TOTP 2FA, generador y sesión persistente por device token.
-
-1. Descarga `sesamo-extension-<version>.zip` desde Releases y descomprimelo.
-2. Abre `chrome://extensions` y activa el **modo desarrollador**.
-3. **Cargar extension sin empaquetar** y selecciona la carpeta descomprimida.
-
-El mismo zip vale para subirlo al Chrome Web Store si se quiere distribuir firmada.
-
-### Integraciones (CLI, REST y MCP)
-
-La herramienta `sesamo` da acceso a scripts, servicios y asistentes de IA:
-
-1. En cualquier app de Sésamo abre **Claves de API**, elige las bóvedas, el permiso y la caducidad, y copia la clave `ssk_...`. Solo se muestra una vez.
-2. Descarga `sesamo-cli-<version>-<sistema>.tar.gz` desde Releases y ejecuta `sesamo login`.
-3. Usa la CLI (`sesamo read sesamo://Produccion/GitHub/password`), la API REST (`sesamo serve`) o MCP (`claude mcp add sesamo -- sesamo mcp`).
-
-`sesamo` descifra en la máquina donde se ejecuta y el servidor sigue viendo solo texto cifrado. Referencia completa y modelo de seguridad en [`docs/integrations.md`](docs/integrations.md).
-
-### Servidor (Docker)
-
-La imagen es multi-arch (`linux/amd64` y `linux/arm64`): sirve para un servidor Linux x86, para ARM (Raspberry Pi, Graviton) y para Docker Desktop en Mac, donde Apple Silicon usa la variante arm64 nativa.
-
-Despliegue completo con PostgreSQL incluido, usando el `docker-compose.yml` del repo:
+[Releases](https://github.com/pmoncadaisla/sesamo/releases) has the binaries and `SHA256SUMS.txt`; the Docker image is on GHCR. To verify a download:
 
 ```bash
-git clone https://github.com/pmoncadaisla/maspassword.git && cd maspassword
-JWT_SECRET=$(openssl rand -hex 32) docker compose up -d
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 ```
 
-La app queda en `http://localhost:8080` y las migraciones se aplican solas al arrancar. Variables del compose:
+### macOS
 
-| Variable | Descripcion | Por defecto |
-|----------|-------------|-------------|
-| `JWT_SECRET` | Secreto para firmar JWT | — (obligatoria, sin default a proposito) |
-| `DB_PASSWORD` | Password de PostgreSQL | `vault_pass` (cambialo) |
-| `PORT` | Puerto publicado en el host | `8080` |
-| `CORS_ORIGINS` | Origenes CORS permitidos | vacio |
+1. Download `Sesamo-<version>-macos-universal.dmg` and drag `Sesamo.app` to Applications.
+2. The app is not signed with an Apple Developer certificate, so Gatekeeper blocks it the first time. Run `xattr -cr /Applications/Sesamo.app`.
+3. Sign in with SSO, or link the app with the QR code from the web app.
 
-Con una base de datos ya existente no hace falta compose:
+More in [`macos/README.md`](macos/README.md).
+
+### iPhone and iPad
+
+There is no download: installing on a device needs a signature from an Apple Developer account. [`ios/README.md`](ios/README.md) explains how to build it.
+
+### Android
+
+1. Download `sesamo-android-<version>.apk` and install it. It is a debug build, so Android asks for permission to install from this source.
+2. Choose Sésamo as the autofill service in the system settings.
+
+More in [`android/README.md`](android/README.md).
+
+### Chrome and Edge
+
+1. Download `sesamo-extension-<version>.zip` and unzip it.
+2. Open `chrome://extensions` (or `edge://extensions`) and turn on **Developer mode**.
+3. Click **Load unpacked** and choose the unzipped folder.
+
+More in [`extension/README.md`](extension/README.md).
+
+### Integrations (CLI, REST and MCP)
+
+1. Open **API keys** in any Sésamo app, choose the vaults, the permission and the expiry, and copy the `ssk_...` key. It is shown once.
+2. Download `sesamo-cli-<version>-<system>.tar.gz`, put `sesamo` in your `PATH` and run `sesamo login`.
+3. Use the CLI (`sesamo read sesamo://Production/GitHub/password`), the local REST API (`sesamo serve`) or MCP (`claude mcp add sesamo -- sesamo mcp`).
+
+`sesamo` decrypts on the machine where it runs. A server with `HOSTED_API=true`, such as opensesamo.com, also answers REST at `/v1` and MCP at `/mcp`. Those requests carry the full key and the server decrypts in memory while it answers.
+
+Full reference and security model: [`docs/integrations.md`](docs/integrations.md).
+
+### Server (Docker)
+
+The image covers `linux/amd64` and `linux/arm64`, so it runs on x86 servers, ARM machines (Raspberry Pi, Graviton) and Docker Desktop on a Mac. The [quick start](#quick-start-with-docker) uses the repository's `docker-compose.yml`, which takes these variables:
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `JWT_SECRET` | Secret that signs the JWTs | None, required |
+| `DB_PASSWORD` | PostgreSQL password | `vault_pass` (change it) |
+| `PORT` | Port published on the host | `8080` |
+| `CORS_ORIGINS` | Allowed CORS origins | Empty |
+
+With an existing database:
 
 ```bash
-docker run -d --name maspassword -p 8080:8080 \
+docker run -d --name sesamo -p 8080:8080 \
   -e DATABASE_URL='postgres://user:pass@host:5432/vault_internal?sslmode=disable' \
   -e JWT_SECRET="$(openssl rand -hex 32)" \
-  ghcr.io/pmoncadaisla/maspassword:latest
+  ghcr.io/pmoncadaisla/sesamo:latest
 ```
 
-### Notas de produccion
+### Production notes
 
-- **HTTPS es obligatorio** salvo en `localhost`: el cifrado del cliente usa la API Web Crypto (`crypto.subtle`), que los navegadores solo exponen en contextos seguros. Pon el contenedor detras de un reverse proxy con TLS (Caddy, nginx, Traefik).
-- Rotar `JWT_SECRET` invalida las sesiones activas, pero no afecta a los datos: estan cifrados con las claves de los usuarios, no con este secreto.
-- Copia de seguridad = `pg_dump` de la base de datos. Todo lo sensible ya viaja y se guarda cifrado.
-- La imagen corre como usuario no-root (uid 10001).
+- **HTTPS is required** outside `localhost`. The web client uses the Web Crypto API (`crypto.subtle`), which browsers only expose in secure contexts. Put the container behind a reverse proxy with TLS (Caddy, nginx, Traefik).
+- Rotating `JWT_SECRET` ends the active sessions. It does not affect the data, which is encrypted with the users' keys.
+- To back up, run `pg_dump` on the database. Vault contents are already encrypted in it.
+- The image runs as a non-root user (uid 10001).
 
-### Despliegue en GCP (Cloud Run + Cloud SQL)
+### Google Cloud (Cloud Run and Cloud SQL)
 
-Version minima con la instancia mas barata de Cloud SQL. Cloud Run no puede tirar directamente de `ghcr.io`, asi que la imagen se copia a Artifact Registry.
+A minimal deployment with the smallest Cloud SQL instance. Cloud Run cannot pull from `ghcr.io`, so the image is copied to Artifact Registry.
 
 ```bash
-PROJECT=mi-proyecto REGION=europe-southwest1
+PROJECT=my-project REGION=europe-southwest1
 gcloud config set project $PROJECT
 gcloud services enable run.googleapis.com sqladmin.googleapis.com artifactregistry.googleapis.com
 
-# Cloud SQL minimo (PostgreSQL 15)
-gcloud sql instances create maspassword-db --database-version=POSTGRES_15 \
+# Smallest Cloud SQL instance (PostgreSQL 15)
+gcloud sql instances create sesamo-db --database-version=POSTGRES_15 \
   --tier=db-f1-micro --region=$REGION
-gcloud sql databases create vault_internal --instance=maspassword-db
-gcloud sql users create vault_user --instance=maspassword-db --password='CAMBIA-ESTO'
+gcloud sql databases create vault_internal --instance=sesamo-db
+gcloud sql users create vault_user --instance=sesamo-db --password='CHANGE-THIS'
 
-# Copiar la imagen de GHCR a Artifact Registry
-gcloud artifacts repositories create maspassword --repository-format=docker --location=$REGION
+# Copy the image from GHCR to Artifact Registry
+gcloud artifacts repositories create sesamo --repository-format=docker --location=$REGION
 gcloud auth configure-docker $REGION-docker.pkg.dev
-docker pull ghcr.io/pmoncadaisla/maspassword:latest
-docker tag ghcr.io/pmoncadaisla/maspassword:latest \
-  $REGION-docker.pkg.dev/$PROJECT/maspassword/maspassword:latest
-docker push $REGION-docker.pkg.dev/$PROJECT/maspassword/maspassword:latest
+docker pull --platform linux/amd64 ghcr.io/pmoncadaisla/sesamo:latest
+docker tag ghcr.io/pmoncadaisla/sesamo:latest \
+  $REGION-docker.pkg.dev/$PROJECT/sesamo/sesamo:latest
+docker push $REGION-docker.pkg.dev/$PROJECT/sesamo/sesamo:latest
 
-# Desplegar conectando por socket de Cloud SQL
-CONN="$PROJECT:$REGION:maspassword-db"
-gcloud run deploy maspassword \
-  --image=$REGION-docker.pkg.dev/$PROJECT/maspassword/maspassword:latest \
+# Deploy, connecting through the Cloud SQL socket
+CONN="$PROJECT:$REGION:sesamo-db"
+gcloud run deploy sesamo \
+  --image=$REGION-docker.pkg.dev/$PROJECT/sesamo/sesamo:latest \
   --region=$REGION \
   --add-cloudsql-instances=$CONN \
-  --set-env-vars="DATABASE_URL=postgres://vault_user:CAMBIA-ESTO@/vault_internal?host=/cloudsql/$CONN&sslmode=disable,JWT_SECRET=$(openssl rand -hex 32)" \
+  --set-env-vars="DATABASE_URL=postgres://vault_user:CHANGE-THIS@/vault_internal?host=/cloudsql/$CONN&sslmode=disable,JWT_SECRET=$(openssl rand -hex 32)" \
   --allow-unauthenticated
 ```
 
-Cloud Run inyecta `PORT` y el servidor lo respeta; el TLS lo pone Cloud Run, con lo que el requisito de HTTPS para Web Crypto queda cubierto. Para produccion, mejor pasar los secretos con `--set-secrets` (Secret Manager) en vez de `--set-env-vars`, y restringir el acceso: `scripts/deploy-gcp.sh` automatiza este mismo despliegue con IAP nativo de Cloud Run (sin `--allow-unauthenticated`), que limita el acceso a las cuentas Google de la organizacion.
+Cloud Run provides TLS and sets `PORT`, which the server reads. For production, pass the secrets with `--set-secrets` (Secret Manager) and restrict access: `scripts/deploy-gcp.sh` automates this deployment with Cloud Run's native IAP, which limits it to the organisation's Google accounts.
 
-### Publicar una release
+### Publishing a release
 
 ```bash
-git tag v1.1.0 && git push origin v1.1.0
+git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
-El workflow compila el `.dmg` universal, el zip de la extension y la imagen Docker multi-arch, y crea la Release con `SHA256SUMS.txt`. En cada pull request compila todo igualmente y deja los artefactos en la ejecucion del workflow, sin publicar nada.
+`release.yml` runs the tests and publishes a release with the macOS `.dmg` and `.app.zip`, the Android `.apk`, the extension `.zip`, the CLI for the five systems, the multi-arch Docker image and `SHA256SUMS.txt`. It also checks that the iOS app builds. Pull requests build everything and leave the artifacts in the workflow run without publishing.
 
-Nota sobre GHCR: el primer push crea el paquete como privado. Para que `docker pull` funcione sin autenticacion hay que marcarlo como publico una vez en GitHub > Packages > `maspassword` > Package settings > Change visibility.
-
-## Arquitectura
+## Architecture
 
 ```
-maspassword/
+sesamo/
 ├── cmd/
-│   ├── server/          # Punto de entrada del servidor HTTP
-│   └── client/          # Cliente CLI para pruebas
+│   ├── server/          # HTTP server
+│   ├── sesamo/          # CLI, local REST API and MCP server
+│   └── client/          # Minimal client for development
 ├── internal/
-│   ├── config/          # Configuracion desde variables de entorno
-│   ├── database/        # Conexion a PostgreSQL y migraciones
-│   ├── models/          # Modelos de dominio
-│   ├── repository/      # Capa de acceso a datos
-│   ├── service/         # Logica de negocio
-│   ├── handler/         # Handlers HTTP
-│   ├── middleware/       # JWT, CORS, logging, errores
-│   ├── router/          # Definicion de rutas
-│   └── srp/             # Gestion de sesiones SRP
-├── pkg/dto/             # Data Transfer Objects
-├── web/                 # Frontend PWA (vanilla JS)
-├── extension/           # Extension de navegador (Manifest V3)
-└── scripts/             # Scripts de utilidad
+│   ├── config/          # Configuration from environment variables
+│   ├── database/        # PostgreSQL connection and migrations
+│   ├── models/          # Domain models
+│   ├── repository/      # Data access
+│   ├── service/         # Business logic
+│   ├── handler/         # HTTP handlers
+│   ├── gateway/         # REST and MCP with decrypted vaults (sesamo serve and HOSTED_API)
+│   ├── integrationkey/  # API keys
+│   ├── middleware/      # JWT, CORS, logging, errors
+│   ├── router/          # Routes
+│   └── srp/             # SRP sessions
+├── pkg/
+│   ├── dto/             # Data transfer objects
+│   └── sesamo/          # Go client library with the encryption
+├── web/                 # PWA and landing page (vanilla JS)
+├── extension/           # Chrome and Edge extension (Manifest V3)
+├── macos/               # macOS app (SwiftUI)
+├── ios/                 # iPhone and iPad app, and the Swift core shared with macOS
+├── android/             # Android app (Kotlin)
+├── docs/                # Integrations reference
+├── testdata/            # Cases shared by the tests of several clients
+└── scripts/             # Database setup and Google Cloud deployment
 ```
 
-### Stack tecnologico
+### Stack
 
-| Capa | Tecnologia |
+| Layer | Technology |
 |------|-----------|
-| Backend | Go 1.26, Gin |
-| Base de datos | PostgreSQL, sqlx, golang-migrate |
-| Autenticacion | SRP-6a, JWT |
-| Frontend | HTML5, CSS3, JavaScript vanilla |
-| macOS / iOS | Swift 5.9, SwiftUI, CryptoKit, CommonCrypto, AuthenticationServices (XcodeGen) |
+| Backend, CLI | Go 1.26, Gin |
+| Database | PostgreSQL, sqlx, golang-migrate |
+| Authentication | SRP-6a, JWT |
+| Web | HTML5, CSS3, vanilla JavaScript |
+| macOS, iOS | Swift 5.9, SwiftUI, CryptoKit, CommonCrypto, AuthenticationServices (XcodeGen) |
 | Android | Kotlin, Material 3, Android Keystore, AutofillService (Gradle) |
-| Extension | Manifest V3 (Chrome/Edge, Shadow DOM cerrado) |
+| Extension | Manifest V3 (closed Shadow DOM) |
 
 ## API
 
-### Endpoints publicos
+The routes the apps use. For scripts and services, see [Integrations](#integrations-cli-rest-and-mcp).
 
-| Metodo | Ruta | Descripcion |
+### Public endpoints
+
+| Method | Path | Description |
 |--------|------|-------------|
-| POST | `/auth/signup` | Registro con verifier SRP |
-| POST | `/auth/login/step1` | Handshake SRP paso 1 |
-| POST | `/auth/login/step2` | Handshake SRP paso 2, devuelve JWT |
+| POST | `/auth/signup` | Sign up with an SRP verifier |
+| POST | `/auth/login/step1` | SRP handshake, step 1 |
+| POST | `/auth/login/step2` | SRP handshake, step 2; returns the JWT |
+| GET | `/auth/reset/:token` | Describes a reset link: whose account it resets and who asked for it |
+| POST | `/auth/reset/:token/confirm` | Runs the reset an admin sent by email |
 
-### Endpoints protegidos (JWT)
+### Protected endpoints (JWT)
 
-| Metodo | Ruta | Descripcion |
+| Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/vaults` | Listar bovedas accesibles |
-| POST | `/api/vaults` | Crear boveda personal |
-| DELETE | `/api/vaults/:id` | Eliminar boveda (propietario o admin del equipo) |
-| GET | `/api/vaults/:id/items` | Listar items de una boveda |
-| POST | `/api/vaults/:id/items` | Crear item cifrado |
-| PUT | `/api/vaults/:id/items/:itemId` | Actualizar item |
-| POST | `/api/vaults/:id/share` | Compartir boveda con equipo |
-| POST | `/api/teams` | Crear equipo |
-| GET | `/api/teams` | Listar equipos del usuario |
-| POST | `/api/teams/:teamId/members` | Anadir miembro |
-| POST | `/api/users/keys` | Subir par de claves RSA |
-| POST | `/api/audit` | Registrar evento de auditoria observado por el cliente |
-| POST | `/api/auth/reset-account` | Resetear la propia cuenta (contrasena maestra olvidada, sin clave de recuperacion) |
-| GET | `/api/admin/users` | Directorio de usuarios del admin panel (solo `ADMIN_EMAILS`) |
-| POST | `/api/admin/users/invite` | Invitar a alguien: crea la cuenta vacia y le envia un correo (solo `ADMIN_EMAILS`) |
-| POST | `/api/admin/users/:userId/reset-request` | Enviar a una persona el enlace de reset de su cuenta (solo `ADMIN_EMAILS`) |
-| GET | `/api/admin/analytics` | Recuentos de uso del admin panel (solo `ADMIN_EMAILS`) |
-| GET | `/auth/reset/:token` | Publico: describe un enlace de reset (a quien resetea y quien lo pidio) |
-| POST | `/auth/reset/:token/confirm` | Publico: la persona ejecuta el reset que un admin le envio por correo |
+| GET | `/api/vaults` | List accessible vaults |
+| POST | `/api/vaults` | Create a personal vault |
+| DELETE | `/api/vaults/:id` | Delete a vault (owner or team admin) |
+| GET | `/api/vaults/:id/items` | List the items of a vault |
+| POST | `/api/vaults/:id/items` | Create an encrypted item |
+| PUT | `/api/vaults/:id/items/:itemId` | Update an item |
+| POST | `/api/vaults/:id/share` | Share a vault with a team |
+| POST | `/api/teams` | Create a team |
+| GET | `/api/teams` | List the user's teams |
+| POST | `/api/teams/:teamId/members` | Add a member |
+| POST | `/api/users/keys` | Upload the RSA key pair |
+| POST | `/api/audit` | Record an audit event seen by the client |
+| POST | `/api/auth/reset-account` | Reset your own account (master password and recovery key lost) |
+| GET | `/api/admin/users` | User directory of the admin panel (`ADMIN_EMAILS` only) |
+| POST | `/api/admin/users/invite` | Invite someone: creates the empty account and emails them (`ADMIN_EMAILS` only) |
+| POST | `/api/admin/users/:userId/reset-request` | Email someone the reset link of their account (`ADMIN_EMAILS` only) |
+| GET | `/api/admin/analytics` | Usage counts of the admin panel (`ADMIN_EMAILS` only) |
 
-### Claves de integracion
+### Integration keys
 
-| Metodo | Ruta | Descripcion |
+| Method | Path | Description |
 |--------|------|-------------|
-| GET, POST | `/api/integration-keys` | Listar y crear claves (sesion de usuario) |
-| DELETE | `/api/integration-keys/:id` | Revocar una clave (sesion de usuario) |
-| GET, POST | `/api/vaults/:id/rekey` | Dar clave propia a una boveda personal (sesion de usuario) |
-| GET | `/api/v1/me` | Clave en uso y sus bovedas (clave de integracion) |
-| GET, POST | `/api/v1/vaults/:id/items` | Leer y crear items cifrados (clave de integracion) |
-| PUT, DELETE | `/api/v1/vaults/:id/items/:itemId` | Modificar y borrar items (clave de integracion) |
+| GET, POST | `/api/integration-keys` | List and create keys (user session) |
+| DELETE | `/api/integration-keys/:id` | Revoke a key (user session) |
+| GET, POST | `/api/vaults/:id/rekey` | Give a personal vault its own key (user session) |
+| GET | `/api/v1/me` | The key in use and its vaults (integration key) |
+| GET, POST | `/api/v1/vaults/:id/items` | Read and create encrypted items (integration key) |
+| PUT, DELETE | `/api/v1/vaults/:id/items/:itemId` | Change and delete items (integration key) |
 
-`/api/v1` devuelve texto cifrado. La API con secretos en claro es la de `sesamo serve`.
+`/api/v1` returns ciphertext. `sesamo serve` and the hosted `/v1` return decrypted secrets.
 
 ### Admin panel
 
-Quien figure en `ADMIN_EMAILS` ve el boton "Admin panel" al pie del menu. Es un modo de la propia app: el menu lateral cambia a las paginas del panel con un boton para volver, y el contenido ocupa las dos columnas de la derecha. Paginas:
+Anyone listed in `ADMIN_EMAILS` sees **Admin panel** at the bottom of the menu. Its pages replace the side menu until you go back:
 
-- **Apariencia**: tema por defecto de la instancia.
-- **Acceso**: el interruptor "Solo por invitacion" (`require_invitation` en `app_settings`, tambien expuesto en `/auth/mode`). Activado, nadie consigue cuenta con solo iniciar sesion: el callback SSO, las cabeceras IAP y el signup SRP rechazan los emails que no existan ya (403 `INVITATION_REQUIRED`; el SSO muestra una pagina de error). Una cuenta solo nace por invitacion de un admin o porque alguien la anade a un equipo. Desactivado (el valor por defecto), cualquier persona que pase el SSO entra y se le crea la cuenta.
-- **Usuarios**: directorio de cuentas (cifrado configurado, equipos, bovedas, passkeys y dispositivos, alta y ultima actividad), el formulario para invitar a alguien (crea la cuenta vacia y le manda un correo; el evento de auditoria es `user.invited`) y el envio del enlace de reset a quien lo necesite.
-- **Analiticas**: recuentos de filas (usuarios, activos en 30 dias, elementos, bovedas, equipos, passkeys, dispositivos, enlaces) y altas y elementos creados por mes. El servidor no puede leer contenido, asi que no hay nada mas que contar.
+- **Appearance:** default theme of the instance.
+- **Access:** the invitation-only switch (`require_invitation` in `app_settings`, also in `/auth/mode`). When on, the SSO callback, the IAP headers and SRP signup reject emails that do not exist yet (403 `INVITATION_REQUIRED`; SSO shows an error page). An account is only created when an admin invites someone or somebody adds them to a team. When off, the default, anyone who passes SSO gets an account.
+- **Users:** account directory (encryption set up, teams, vaults, passkeys and devices, sign-up date and last activity), the invitation form (audit event `user.invited`) and the button that sends a reset link.
+- **Analytics:** row counts (users, active in 30 days, items, vaults, teams, passkeys, devices, links) and sign-ups and items created per month. The server cannot read contents, so it can only count rows.
 
-### Reset de cuenta (contrasena maestra olvidada)
+### Account reset (master password lost)
 
-El servidor no guarda nada con lo que descifrar una boveda, asi que quien pierde la contrasena maestra y la clave de recuperacion no puede recuperar sus datos personales. El reset deja la cuenta como recien creada:
+The server holds nothing that can decrypt a vault. Someone who loses both the master password and the recovery key cannot get their personal data back. A reset leaves the account as if it were new:
 
-- Se eliminan las bovedas propias que nadie mas puede abrir (items, historial y enlaces incluidos).
-- Se borran las vault keys del usuario (iban cifradas con la clave publica antigua), sus passkeys y se revocan sus dispositivos.
-- Se vacian las credenciales SRP, el par de claves y el blob de recuperacion. Se conservan los equipos, la pertenencia a ellos y el nombre.
-- Las bovedas de equipo siguen en el servidor. La proxima vez que un admin del equipo abra Sesamo, su cliente detecta al miembro sin vault key y se la vuelve a compartir cifrada con la nueva clave publica (el mismo flujo que para un miembro nuevo).
+- It deletes the person's own vaults that nobody else can open, with their items, history and links.
+- It deletes the user's vault keys, which were encrypted with the old public key, and their passkeys, and revokes their devices.
+- It clears the SRP credentials, the key pair and the recovery blob. Teams, memberships and the name stay.
+- Team vaults stay on the server. The next time a team admin opens Sésamo, their client finds the member without a vault key and shares it again with the new public key, as it does for a new member.
 
-Dos entradas, y en ambas es la propia persona quien ejecuta el reset:
+The person runs the reset themselves in one of two ways:
 
-- Desde su sesion SSO, en la pantalla de desbloqueo ("¿Has olvidado tu contrasena maestra?"), confirmando su email. Los device tokens no pueden ejecutar el reset.
-- Desde el enlace que un administrador le envia por correo desde Usuarios en el admin panel. El enlace es de un solo uso y caduca a las 24 horas; solo se guarda su hash (`account_reset_requests`), enviar otro invalida el anterior y nada cambia hasta que la persona lo abre en `/app#/reset/<token>`, teclea su email y confirma.
+- From their SSO session, on the unlock screen (the forgotten master password link), confirming their email. Device tokens cannot run a reset.
+- From the link an admin sends them from Users in the admin panel. It works once and expires after 24 hours. Only its hash is stored (`account_reset_requests`), sending another one cancels the previous one, and nothing changes until the person opens `/app#/reset/<token>`, types their email and confirms.
 
-El usuario reseteado y los admins de sus equipos reciben un correo. En la auditoria quedan `account.reset` (autoservicio), `account.reset_requested` (el admin envia el enlace) y `account.reset_confirmed` (la persona lo ejecuta), siempre con el email del objetivo.
+The person and their team admins get an email. The audit log records `account.reset` (self-service), `account.reset_requested` (an admin sends the link) and `account.reset_confirmed` (the person runs it), always with the email of the account.
 
----
+## Audit
 
-## Auditoria
-
-Cada accion relevante emite una linea JSON por stdout:
+Every relevant action writes a JSON line to stdout:
 
 ```json
 {"audit":true,"time":"2026-08-18T09:30:00Z","severity":"INFO","action":"item.create","source":"server","user_id":"<uuid>","user_email":"ana@example.com","vault_id":"<uuid>","status":201,"result":"success","ip":"1.2.3.4","user_agent":"..."}
 ```
 
-- `source=server`: mutaciones registradas por middleware (logins con exito y fallidos — estos con `severity=WARNING` —, items, bovedas, equipos, comparticiones, dispositivos, passkeys). Es el rastro autoritativo: un cliente no puede saltarselo.
-- `source=client`: acciones que el servidor no puede ver por el modelo zero-knowledge (revelar/copiar un secreto ya descifrado, exportar o importar una boveda). Las reporta la web via `POST /api/audit` con accion y campos validados contra listas cerradas; son telemetria de un cliente honesto, no evidencia.
-- Nunca viaja contenido: solo ids (UUID), nombres de campo estables (`password`, `card_cvv`...), formato y recuentos.
+- `source=server`: changes recorded by the middleware, such as logins (failed ones with `severity=WARNING`), items, vaults, teams, shares, devices and passkeys. A client cannot skip these.
+- `source=client`: actions the server cannot see, such as revealing or copying a decrypted secret, or exporting or importing a vault. The web app reports them through `POST /api/audit`, with the action and fields checked against closed lists. A modified client could leave them out, so do not treat them as evidence.
+- Lines carry ids (UUID), fixed field names (`password`, `card_cvv`...), formats and counts, never contents.
 
-En Cloud Run las lineas aparecen en Cloud Logging con los campos en `jsonPayload`:
+On Cloud Run the lines reach Cloud Logging with the fields in `jsonPayload`:
 
 ```bash
 gcloud logging read 'resource.labels.service_name="sesamo" AND jsonPayload.audit=true AND jsonPayload.action="item.secret_viewed"' \
-  --project=mm-sesamo-prod --limit=20 --format='table(jsonPayload.time, jsonPayload.user_email, jsonPayload.item_id)'
+  --project=my-project --limit=20 --format='table(jsonPayload.time, jsonPayload.user_email, jsonPayload.item_id)'
 ```
 
-Para analitica continua, crear un sink de Cloud Logging hacia BigQuery filtrando `jsonPayload.audit=true`.
+For continuous analysis, create a Cloud Logging sink to BigQuery with the filter `jsonPayload.audit=true`.
 
----
+## Development
 
-## Desarrollo
-
-### Requisitos previos
-
-- Go >= 1.26
-- PostgreSQL >= 14
-
-### Configuracion de la base de datos
+You need Go 1.26 or later and PostgreSQL 14 or later. The READMEs of [`macos/`](macos/README.md), [`ios/`](ios/README.md), [`android/`](android/README.md) and [`extension/`](extension/README.md) cover those clients.
 
 ```bash
-bash scripts/setup-db.sh
+bash scripts/setup-db.sh      # creates vault_user, vault_internal and the uuid-ossp extension
+cp .env.example .env          # then edit the values
+go build -o sesamo-server ./cmd/server
+./sesamo-server               # applies the migrations and serves http://localhost:8080
 ```
 
-Esto crea el usuario `vault_user`, la base de datos `vault_internal` y la extension `uuid-ossp`.
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `DATABASE_URL` | PostgreSQL connection string | `postgres://vault_user:vault_pass@localhost:5432/vault_internal?sslmode=disable` |
+| `JWT_SECRET` | Secret that signs the JWTs | None, required |
+| `SERVER_PORT` | HTTP port | `8080` |
+| `CORS_ORIGINS` | Allowed CORS origins | `http://localhost:3000` |
+| `SRP_BITS` | SRP group size | `2048` |
+| `REDIRECT_ALL_TO` | Retires the deployment: redirects (301) every request to this origin without touching the database | Off |
+| `HOSTED_API` | `true` serves REST and MCP with decrypted vaults at `/v1` and `/mcp`. The server receives the full API key and decrypts in memory while it answers. See [`docs/integrations.md`](docs/integrations.md) | `false` |
 
-### Variables de entorno
-
-Copia `.env.example` y ajusta los valores:
+### Tests
 
 ```bash
-cp .env.example .env
+go test ./...
+node --test web/tests/*.test.js
+cd extension && node --test ./*.test.mjs
 ```
 
-| Variable | Descripcion | Valor por defecto |
-|----------|-------------|-------------------|
-| `DATABASE_URL` | Cadena de conexion PostgreSQL | `postgres://vault_user:vault_pass@localhost:5432/vault_internal?sslmode=disable` |
-| `JWT_SECRET` | Secreto para firmar tokens JWT | — (obligatorio) |
-| `SERVER_PORT` | Puerto del servidor HTTP | `8080` |
-| `CORS_ORIGINS` | Origenes permitidos para CORS | `http://localhost:3000` |
-| `SRP_BITS` | Tamano de clave SRP | `2048` |
-| `REDIRECT_ALL_TO` | Retira el despliegue: redirige (301) toda peticion a este origen, sin tocar la base de datos | — (desactivado) |
-| `HOSTED_API` | `true`: sirve la API REST y el MCP con las bovedas descifradas en `/v1` y `/mcp`. El servidor recibe la clave de API completa y descifra en memoria mientras responde. Ver `docs/integrations.md` | `false` |
+### Development client
 
-### Compilar y ejecutar
-
-```bash
-# Compilar el servidor
-go build -o maspassword ./cmd/server
-
-# Ejecutar (aplica migraciones automaticamente)
-./maspassword
-```
-
-El servidor arranca en `http://localhost:8080` y sirve la PWA en la raiz.
-
-### Cliente de pruebas
-
-Cliente minimo para probar el servidor en desarrollo. Para uso real esta la [CLI `sesamo`](#integraciones-cli-rest-y-mcp).
+A minimal client to try the server. For real use, there is the [`sesamo` CLI](#integrations-cli-rest-and-mcp).
 
 ```bash
 go build -o client ./cmd/client
@@ -339,18 +343,6 @@ go build -o client ./cmd/client
 ./client signup user@example.com password
 ./client login user@example.com password
 ./client vaults <token> list
-./client vaults <token> create "Mi boveda"
+./client vaults <token> create "My vault"
 ./client items <token> <vault_id> list
 ```
-
-### Tests
-
-```bash
-go test ./...
-```
-
-### Extension de navegador
-
-1. Abre `chrome://extensions` en Chrome/Edge.
-2. Activa el **modo desarrollador**.
-3. Haz clic en **Cargar extension sin empaquetar** y selecciona la carpeta `extension/`.

@@ -1,19 +1,23 @@
-# Sésamo iOS / iPadOS
+# Sésamo for iPhone and iPad
 
-Cliente nativo en SwiftUI (iOS 16+) para iPhone e iPad, con extensión **AutoFill Credential Provider** (`MasPasswordAutoFill`) para autorrellenar en Safari y apps nativas. Comparte `MasPasswordCore`, `MasPassword/Shared` y `MasPassword/SharedApp` con la app nativa de macOS (`../macos`).
+Native SwiftUI app for iOS and iPadOS 16+, with an **AutoFill Credential Provider** extension (`MasPasswordAutoFill`) that fills in Safari and in native apps. It shares `MasPasswordCore`, `MasPassword/Shared` and `MasPassword/SharedApp` with the macOS app (`../macos`).
 
-## Qué incluye
+There is no published build: installing it on a device needs an Apple Developer account.
 
-- **Multicuenta simultánea**: varias cuentas (mismo servidor o servidores distintos) conectadas y desbloqueadas a la vez, selector rápido en Inicio/Bóvedas/Desbloqueo, vista «Todas las cuentas», gestión en Ajustes y soporte multicuenta en la extensión AutoFill.
-- **Navegación en 5 pestañas**: Inicio (búsqueda global, filtros por categoría y acciones rápidas), Bóvedas (personales y compartidas, creación de bóveda), Generador (contraseñas y frases clave), Seguridad (auditoría local de débiles, repetidas y sin 2FA) y Ajustes.
-- **CRUD completo** para los 4 tipos de elemento (`login`, `card`, `note`, `identity`), campos personalizados, etiquetas, favoritos y TOTP en vivo (`Base32` y `otpauth://`). Preserva campos desconocidos y passkeys embebidos al editar.
-- **Inicio de sesión**: SSO nativo (`ASWebAuthenticationSession` → `sesamo://auth/callback`, cuando el servidor anuncia `native_sso: true`), escáner QR (`AVFoundation`) o pegado de código/token `mpd_...`. Servidor por defecto: `https://opensesamo.com`.
-- **Desbloqueo biométrico opcional (Face ID / Touch ID)**: guarda la clave derivada de 32 bytes en el llavero compartido con `kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly` y `.biometryCurrentSet` (se invalida si se añade otra biometría). Permite desbloquear al instante tanto la app como la extensión AutoFill. Si se deja desactivado, ninguna clave sale de RAM. La contraseña maestra nunca se almacena.
-- **Caché cifrada offline** en el App Group `group.com.maspassword.shared` (solo texto cifrado).
-- **Claves de API** (Ajustes › Claves de API): crea y revoca claves para la CLI, la API REST y MCP, y elige qué bóvedas abre cada una. Ver [`docs/integrations.md`](../docs/integrations.md).
-- **Autocopia de código 2FA** al autorrellenar y portapapeles local con caducidad automática (45 s).
+## Features
 
-## Compilar (requiere Mac)
+- **Several accounts at once**, on the same server or on different ones, all unlocked together. Quick switcher in Home, Vaults and Unlock, an "All accounts" view, and support in the AutoFill extension.
+- **Five tabs**: Home (global search, category filters and quick actions), Vaults (personal and shared, create a vault), Generator (passwords and passphrases), Security (local audit of weak, reused and missing 2FA) and Settings.
+- **Full editing** of the four item types (`login`, `card`, `note`, `identity`), tags, favourites and live TOTP (`Base32` and `otpauth://`). Editing keeps unknown fields and embedded passkeys.
+- **Typed fields**: 26 kinds, including file, image, JSON, GCP service account and AWS credentials, with a searchable picker. Pasting something recognisable into the notes offers to save it with its kind.
+- **Site icons** in lists and items (Google favicons; not requested for IP addresses or private network names).
+- **Sign-in**: native SSO (`ASWebAuthenticationSession` → `sesamo://auth/callback`, when the server announces `native_sso: true`), QR scanner (`AVFoundation`), or a pasted `mpd_...` code. Default server: `https://opensesamo.com`.
+- **Optional biometric unlock (Face ID / Touch ID)**: keeps the derived 32-byte key in the shared keychain with `kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly` and `.biometryCurrentSet`, which invalidates it if another biometric is enrolled. It unlocks both the app and the AutoFill extension. When it is off, no key leaves RAM. The master password is never stored.
+- **Encrypted offline cache** in the App Group `group.com.maspassword.shared` (ciphertext only).
+- **API keys** (Settings › API keys): create and revoke keys for the CLI, the REST API and MCP, and choose which vaults each one opens. See [`docs/integrations.md`](../docs/integrations.md).
+- **2FA code copied** after autofill, and a local clipboard that expires after 45 s.
+
+## Build (needs a Mac)
 
 ```bash
 brew install xcodegen
@@ -22,9 +26,9 @@ xcodegen generate
 open MasPassword.xcodeproj
 ```
 
-Para firmar en dispositivo real, indica tu `DEVELOPMENT_TEAM` en `ios/project.yml` (o en Xcode) y habilita el App Group `group.com.maspassword.shared` y Keychain Sharing `$(AppIdentifierPrefix)com.maspassword.shared` en `com.maspassword.ios` y `com.maspassword.ios.autofill`.
+To sign for a real device, set your `DEVELOPMENT_TEAM` in `ios/project.yml` (or in Xcode) and enable the App Group `group.com.maspassword.shared` and Keychain Sharing `$(AppIdentifierPrefix)com.maspassword.shared` in `com.maspassword.ios` and `com.maspassword.ios.autofill`.
 
-## Tests del núcleo
+## Core tests
 
 ```bash
 cd ios/MasPasswordCore && swift test

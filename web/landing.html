@@ -147,10 +147,10 @@ section { padding: 76px 0; }
 
 /* --- Apps / download --- */
 .apps-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 22px; }
-@media (max-width: 820px) { .apps-grid { grid-template-columns: 1fr; } }
+@media (max-width: 820px) { .apps-grid { grid-template-columns: minmax(0, 1fr); } }
 .app-card { border: 2px solid var(--ink); padding: 26px; display: flex; flex-direction: column; gap: 10px; }
 .app-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
-.app-card h3 { display: flex; align-items: center; gap: 10px; }
+.app-card h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .app-tag { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; background: var(--grey-1); padding: 3px 8px; }
 .app-card p { font-size: 14.5px; flex: 1; }
 .app-card .btn { align-self: flex-start; padding: 9px 18px; font-size: 15px; }
@@ -217,14 +217,14 @@ footer a:hover { color: var(--orange); }
           <a class="btn btn-primary" href="/app#/signup" data-i18n="landing.hero.ctaSignup">Crear cuenta</a>
           <a class="btn btn-outline" href="#como-funciona" data-i18n="landing.hero.ctaHow">Ver cómo funciona</a>
         </div>
-        <p class="hero-note" data-i18n="landing.hero.note">Sin instalación: funciona en el navegador. Extensión y app de escritorio opcionales.</p>
+        <p class="hero-note" data-i18n="landing.hero.note">En la web, Chrome, Edge, macOS, iPhone, iPad y Android, y por línea de comandos en Linux, macOS y Windows.</p>
       </div>
       <div class="mock" aria-hidden="true">
         <div class="mock-titlebar"><svg class="brand-door" viewBox="0 0 96 96" aria-hidden="true"><polygon points="8,2 42,14 42,82 8,94"/><polygon points="88,2 54,14 54,82 88,94"/></svg><span data-i18n="landing.mock.vault">Caja fuerte personal</span></div>
         <div class="mock-row"><span class="mock-ico">G</span><span><span class="mock-name">GitHub</span><br><span class="mock-user">ana@ejemplo.com</span></span><span class="mock-dots">••••••••••••</span></div>
         <div class="mock-row"><span class="mock-ico">W</span><span><span class="mock-name">Workday</span><br><span class="mock-user">ana.perez</span></span><span class="mock-dots">••••••••</span></div>
         <div class="mock-row"><span class="mock-ico">V</span><span><span class="mock-name">VPN corporativa</span><br><span class="mock-user">aperez</span></span><span class="mock-dots">••••••••••</span></div>
-        <div class="mock-footer"><span class="mock-lock" data-i18n="landing.mock.lock">CIFRADO</span> <span data-i18n="landing.mock.footer">AES-256-GCM · descifrado solo en tu navegador</span></div>
+        <div class="mock-footer"><span class="mock-lock" data-i18n="landing.mock.lock">CIFRADO</span> <span data-i18n="landing.mock.footer">AES-256-GCM · descifrado en tu dispositivo</span></div>
       </div>
     </div>
   </div>
@@ -243,7 +243,7 @@ footer a:hover { color: var(--orange); }
       <div class="section-head">
         <span class="kicker" data-i18n="landing.how.kicker">Cómo funciona</span>
         <h2 data-i18n="landing.how.title">Zero-knowledge, de verdad</h2>
-        <p data-i18n="landing.how.lead">Todo el cifrado ocurre en tu navegador con la API Web Crypto. Lo que llega al servidor ya es ilegible.</p>
+        <p data-i18n="landing.how.lead">Las apps cifran en tu dispositivo todo lo que guardas. Lo que llega al servidor ya es ilegible.</p>
       </div>
       <div class="steps">
         <div class="step">
@@ -253,7 +253,7 @@ footer a:hover { color: var(--orange); }
         </div>
         <div class="step">
           <div class="step-num">2</div>
-          <h3 data-i18n="landing.how.s2.title">Todo se cifra en tu navegador</h3>
+          <h3 data-i18n="landing.how.s2.title">Todo se cifra en tu dispositivo</h3>
           <p data-i18n="landing.how.s2.text">Contraseñas, notas, tarjetas y adjuntos se cifran con AES-256-GCM antes de cada petición. Las bóvedas compartidas usan una clave propia, cifrada para cada miembro con RSA-OAEP de 4096 bits.</p>
         </div>
         <div class="step">
@@ -285,7 +285,7 @@ footer a:hover { color: var(--orange); }
         <div class="card">
           <div class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20"/><path d="M12 18h.01"/></svg></div>
           <h3 data-i18n="landing.features.apps.title">Web, escritorio y móvil</h3>
-          <p data-i18n="landing.features.apps.text">PWA instalable con soporte offline, app de escritorio para macOS y la misma interfaz en el móvil. Tus datos, en el dispositivo que toque.</p>
+          <p data-i18n="landing.features.apps.text">Apps nativas para macOS, iPhone, iPad y Android, y una aplicación web instalable para el resto. Todas guardan una copia cifrada para consultar tus datos sin conexión.</p>
         </div>
         <div class="card">
           <div class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></div>
@@ -311,7 +311,7 @@ footer a:hover { color: var(--orange); }
       <div class="section-head">
         <span class="kicker" data-i18n="landing.apps.kicker">Apps</span>
         <h2 data-i18n="landing.apps.title">Úsalo donde trabajes</h2>
-        <p data-i18n="landing.apps.lead">La aplicación web no requiere instalación. El resto de clientes se descargan desde las releases de GitHub.</p>
+        <p data-i18n="landing.apps.lead">La aplicación web no requiere instalación. La extensión, las apps de macOS y Android y la línea de comandos se descargan desde las releases de GitHub.</p>
       </div>
       <div class="apps-grid">
         <div class="app-card">
@@ -325,20 +325,30 @@ footer a:hover { color: var(--orange); }
           <a class="btn btn-outline" href="https://github.com/pmoncadaisla/sesamo/releases/latest" data-i18n="landing.apps.ext.cta">Descargar extensión</a>
         </div>
         <div class="app-card">
-          <h3><span data-i18n="landing.apps.desktop.title">App de escritorio</span> <span class="app-tag">macOS</span></h3>
-          <p data-i18n-html="landing.apps.desktop.text">App nativa SwiftUI (Apple Silicon e Intel) con acceso rápido en la barra de menús, Touch ID y autorrelleno del sistema.</p>
+          <h3><span data-i18n="landing.apps.desktop.title">App para Mac</span> <span class="app-tag">macOS 13+</span></h3>
+          <p data-i18n-html="landing.apps.desktop.text">App nativa para Apple Silicon e Intel, con acceso rápido en la barra de menús, Touch ID y autorrelleno del sistema.</p>
           <a class="btn btn-outline" href="https://github.com/pmoncadaisla/sesamo/releases/latest" data-i18n="landing.apps.desktop.cta">Descargar .dmg</a>
         </div>
         <div class="app-card">
-          <h3><span data-i18n="landing.apps.mobile.title">Apps móviles</span> <span class="app-tag">iOS · Android</span></h3>
-          <p data-i18n="landing.apps.mobile.text">Clientes nativos con caché cifrada offline, Face ID / huella, edición completa, generador y autorrelleno integrado.</p>
-          <a class="btn btn-outline" href="https://github.com/pmoncadaisla/sesamo/releases/latest" data-i18n="landing.apps.mobile.cta">Ver descargas</a>
+          <h3><span data-i18n="landing.apps.ios.title">App para iPhone y iPad</span> <span class="app-tag">iOS 16+</span></h3>
+          <p data-i18n="landing.apps.ios.text">App nativa con Face ID o Touch ID, autorrelleno en Safari y en otras apps, y consulta sin conexión. No está en la App Store: se compila con Xcode y una cuenta de Apple Developer.</p>
+          <a class="btn btn-outline" href="https://github.com/pmoncadaisla/sesamo/blob/main/ios/README.md" data-i18n="landing.apps.ios.cta">Instrucciones de compilación</a>
+        </div>
+        <div class="app-card">
+          <h3><span data-i18n="landing.apps.android.title">App para Android</span> <span class="app-tag">Android 8+</span></h3>
+          <p data-i18n="landing.apps.android.text">App nativa con desbloqueo por huella, autorrelleno del sistema con sugerencias en el teclado y consulta sin conexión. Se instala con el APK de cada versión.</p>
+          <a class="btn btn-outline" href="https://github.com/pmoncadaisla/sesamo/releases/latest" data-i18n="landing.apps.android.cta">Descargar APK</a>
+        </div>
+        <div class="app-card">
+          <h3><span data-i18n="landing.apps.cli.title">CLI, API REST y MCP</span> <span class="app-tag">Linux · macOS · Windows</span></h3>
+          <p data-i18n-html="landing.apps.cli.text">Conecta scripts, servicios y asistentes de IA con claves que solo abren las bóvedas que elijas. La herramienta <code>sesamo</code> descifra en tu equipo. La API y el MCP de opensesamo.com no necesitan instalación, y en ellos el servidor descifra en memoria mientras responde.</p>
+          <a class="btn btn-outline" href="https://github.com/pmoncadaisla/sesamo/blob/main/docs/integrations.md" data-i18n="landing.apps.cli.cta">Guía de integraciones</a>
         </div>
         <div class="app-card">
           <h3><span data-i18n="landing.apps.docker.title">Autoalojado</span> <span class="app-tag">Docker</span></h3>
           <p data-i18n="landing.apps.docker.text">Servidor en Go con PostgreSQL, imagen multi-arch (amd64/arm64) y migraciones automáticas. En marcha con dos comandos:</p>
           <div class="snippet"><span class="c" data-i18n="landing.apps.docker.comment"># requiere Docker</span>
-git clone https://github.com/pmoncadaisla/maspassword.git &amp;&amp; cd maspassword
+git clone https://github.com/pmoncadaisla/sesamo.git &amp;&amp; cd sesamo
 JWT_SECRET=$(openssl rand -hex 32) docker compose up -d</div>
         </div>
       </div>
@@ -358,11 +368,11 @@ JWT_SECRET=$(openssl rand -hex 32) docker compose up -d</div>
         </details>
         <details>
           <summary data-i18n="landing.faq.q2">¿Qué ve exactamente el servidor?</summary>
-          <p data-i18n="landing.faq.a2">Blobs cifrados con AES-256-GCM, tu clave pública RSA y el verificador SRP. Nunca recibe tu contraseña maestra ni ningún dato en claro. Además responde igual ante emails que existen y que no existen, para impedir la enumeración de usuarios.</p>
+          <p data-i18n="landing.faq.a2">Blobs cifrados con AES-256-GCM, tu clave pública RSA y el verificador SRP. Las apps nunca le envían tu contraseña maestra ni el contenido de tus bóvedas en claro. Hay una excepción opcional: si usas la API REST o el MCP de opensesamo.com con una clave de API, el servidor descifra en memoria las bóvedas de esa clave mientras responde. Además responde igual ante emails que existen y que no existen, para impedir la enumeración de usuarios.</p>
         </details>
         <details>
           <summary data-i18n="landing.faq.q3">¿Puedo alojarlo en mi propia infraestructura?</summary>
-          <p data-i18n-html="landing.faq.a3">Sí. El servidor se despliega con Docker Compose o en Cloud Run con Cloud SQL; el <a href="https://github.com/pmoncadaisla/maspassword#readme">README</a> documenta ambos caminos. Solo necesitas HTTPS delante (requisito de la API Web Crypto) y copias de seguridad de PostgreSQL.</p>
+          <p data-i18n-html="landing.faq.a3">Sí. El servidor se despliega con Docker Compose o en Cloud Run con Cloud SQL; el <a href="https://github.com/pmoncadaisla/sesamo#readme">README</a> documenta ambos caminos. Solo necesitas HTTPS delante (requisito de la API Web Crypto) y copias de seguridad de PostgreSQL.</p>
         </details>
       </div>
     </div>
@@ -383,8 +393,8 @@ JWT_SECRET=$(openssl rand -hex 32) docker compose up -d</div>
     <a class="brand" href="/"><svg class="brand-door" viewBox="0 0 96 96" aria-hidden="true"><polygon points="8,2 42,14 42,82 8,94"/><polygon points="88,2 54,14 54,82 88,94"/></svg>sésamo</a>
     <nav aria-label="Enlaces">
       <a href="/app" data-i18n="landing.footer.app">Abrir la aplicación</a>
-      <a href="https://github.com/pmoncadaisla/maspassword">GitHub</a>
-      <a href="https://github.com/pmoncadaisla/maspassword/releases/latest" data-i18n="landing.footer.downloads">Descargas</a>
+      <a href="https://github.com/pmoncadaisla/sesamo">GitHub</a>
+      <a href="https://github.com/pmoncadaisla/sesamo/releases/latest" data-i18n="landing.footer.downloads">Descargas</a>
       <a href="/privacy" data-i18n="landing.footer.privacy">Privacidad</a>
       <a href="/terms" data-i18n="landing.footer.terms">Términos</a>
     </nav>
