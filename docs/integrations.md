@@ -69,7 +69,23 @@ docker run --rm -p 127.0.0.1:7373:7373 ghcr.io/pmoncadaisla/sesamo \
 
 `sesamo serve` speaks plain HTTP and its responses carry secrets. Put TLS in front of it before exposing it beyond the local machine or a private network.
 
+### Hosted, without installing anything
+
+A server with `HOSTED_API=true` answers the same API on its own domain:
+
+```bash
+curl -H "Authorization: Bearer $SESAMO_KEY" "https://opensesamo.com/v1/items?search=github"
+```
+
+The server decrypts to answer. See [Security model](#security-model) before choosing it over `sesamo serve`.
+
 ## MCP
+
+Hosted, with nothing to install:
+
+```bash
+claude mcp add --transport http sesamo https://opensesamo.com/mcp --header "Authorization: Bearer $SESAMO_KEY"
+```
 
 On the same machine, over stdio:
 
@@ -96,12 +112,18 @@ A secret returned by `get_secret` enters the model's context and reaches whoever
 
 ## Security model
 
-The Sésamo server never decrypts, with or without integration keys.
+With the `sesamo` tool (CLI, `serve` and `mcp`) the Sésamo server never decrypts. The hosted API is the exception.
 
 - The app generates the key. HKDF-SHA256 derives two independent halves from it: a credential that identifies it to the server, which stores only its SHA-256 hash, and an AES-256 key that wraps the keys of the chosen vaults and never leaves the client.
-- `sesamo` sends only the credential, downloads ciphertext and decrypts it locally. This is why the hosted server offers no plaintext REST API and no remote MCP endpoint: both would require it to hold the keys.
+- `sesamo` sends only the credential, downloads ciphertext and decrypts it locally.
 - On every request the server checks revocation, expiry, permission and that the key's owner can still open the vault. Leaving a team closes its vaults to the key, and resetting the account revokes all keys.
 - Revoking a key stops access. It does not change passwords the integration already read; rotate those if the key leaked.
+
+### Hosted API
+
+`/v1` and `/mcp` on the server receive the full key in each request. The server derives the vault keys and decrypts in memory while it answers. It writes neither the key nor the content to disk or logs, and its audit events carry only metadata. Whoever controls the running server could still read what passes through, which is not possible with the `sesamo` tool.
+
+It is off unless `HOSTED_API=true`, and it only ever affects the vaults of keys that somebody sends to it. `/api/v1` keeps refusing full keys.
 
 ### Personal vaults get their own key
 

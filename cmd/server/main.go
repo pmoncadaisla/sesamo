@@ -127,6 +127,10 @@ func main() {
 
 	integrationKeyRepo := repository.NewIntegrationKeyRepository(db)
 	integrationHandler := handler.NewIntegrationHandler(integrationKeyRepo, repository.NewVaultRekeyRepository(db), itemService)
+	if cfg.HostedAPI {
+		integrationHandler.EnableHostedAPI(cfg.AppBaseURL)
+		log.Println("Hosted REST API and MCP enabled on /v1 and /mcp")
+	}
 
 	if len(cfg.AdminEmails) > 0 {
 		log.Printf("Admin panel enabled for %d email(s)", len(cfg.AdminEmails))

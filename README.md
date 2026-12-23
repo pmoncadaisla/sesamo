@@ -315,6 +315,7 @@ cp .env.example .env
 | `CORS_ORIGINS` | Origenes permitidos para CORS | `http://localhost:3000` |
 | `SRP_BITS` | Tamano de clave SRP | `2048` |
 | `REDIRECT_ALL_TO` | Retira el despliegue: redirige (301) toda peticion a este origen, sin tocar la base de datos | — (desactivado) |
+| `HOSTED_API` | `true`: sirve la API REST y el MCP con las bovedas descifradas en `/v1` y `/mcp`. El servidor recibe la clave de API completa y descifra en memoria mientras responde. Ver `docs/integrations.md` | `false` |
 
 ### Compilar y ejecutar
 

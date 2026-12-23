@@ -31,6 +31,11 @@ type Config struct {
 	// the server answers every request with a permanent redirect to this
 	// origin (same path and query) and never touches the database.
 	RedirectAllTo string
+	// HostedAPI serves the REST API and MCP with decrypted vaults on this
+	// server (/v1, /mcp). Callers send their full integration key, so the
+	// server holds it and the plaintext in memory while it answers. Off by
+	// default: without it the server never decrypts anything.
+	HostedAPI bool
 }
 
 // AdminEmails is a case-insensitive set of administrator email addresses.
@@ -109,5 +114,6 @@ func Load() *Config {
 		PasswordLoginEnabled: os.Getenv("PASSWORD_LOGIN") != "false",
 
 		RedirectAllTo: os.Getenv("REDIRECT_ALL_TO"),
+		HostedAPI:     os.Getenv("HOSTED_API") == "true",
 	}
 }

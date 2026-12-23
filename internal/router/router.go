@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/masorange/maspassword/internal/audit"
 	"github.com/masorange/maspassword/internal/config"
+	"github.com/masorange/maspassword/internal/gateway"
 	"github.com/masorange/maspassword/internal/handler"
 	"github.com/masorange/maspassword/internal/iap"
 	"github.com/masorange/maspassword/internal/middleware"
@@ -67,6 +68,8 @@ func Setup(
 		return user.Email, nil
 	})
 
+	hostedAPI, publicURL := integrationHandler.HostedAPI()
+
 	// Public routes (no JWT)
 	auth := r.Group("/auth")
 	auth.Use(audit.Middleware(auditEmails))
@@ -80,6 +83,7 @@ func Setup(
 				"sso_providers":      ssoHandler.ProviderList(),
 				"native_sso":         true,
 				"integration_keys":   true,
+				"hosted_api":         hostedAPI,
 				"signup_enabled":     signupEnabled,
 				"password_login":     passwordLoginEnabled,
 				"passkey_login":      true,
@@ -216,6 +220,22 @@ func Setup(
 		}
 	}
 
+	// Hosted REST API and MCP: `sesamo serve` inside the server.
+	if hostedAPI {
+		hosted := gin.WrapH(gateway.New(gateway.Options{Server: r, PublicURL: publicURL, Version: version}))
+		r.Any("/v1/*path", hosted)
+		r.Any("/mcp", hosted)
+		r.GET("/openapi.json", hosted)
+	}
+
+	// Browsers must revalidate the app on every load. Without this they guess
+	// a lifetime from Last-Modified and keep running the previous release.
+	// gin applies a middleware only to routes registered after it.
+	r.Use(func(c *gin.Context) {
+		c.Header("Cache-Control", "no-cache")
+		c.Next()
+	})
+
 	// Static files. The landing page lives at "/"; the app itself at "/app"
 	// (and legacy "/index.html"). The landing's inline head script bounces
 	// returning users (hash routes or mp-* localStorage) straight to /app,
@@ -279,15 +299,6 @@ func Setup(
 		}
 		if c.Request.URL.Path == "/manifest.json" {
 			c.Header("Content-Type", "application/manifest+json")
-		}
-		c.Next()
-	})
-
-	// Service worker: no cache
-	r.Use(func(c *gin.Context) {
-		if c.Request.URL.Path == "/sw.js" {
-			c.Header("Cache-Control", "no-cache")
-			c.Header("Service-Worker-Allowed", "/")
 		}
 		c.Next()
 	})

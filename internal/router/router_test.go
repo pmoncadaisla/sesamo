@@ -210,3 +210,26 @@ func TestRouter_LandingAppAndSSORoutes(t *testing.T) {
 		}
 	}
 }
+
+// The app must be revalidated on every load, or browsers keep an old release.
+func TestAppIsRevalidated(t *testing.T) {
+	r := setupTestRouter(t)
+	for _, path := range append(appModules(t), "/app", "/", "/styles.css", "/some/spa/route") {
+		if got := get(r, path).Header().Get("Cache-Control"); got != "no-cache" {
+			t.Errorf("%s: Cache-Control = %q", path, got)
+		}
+	}
+}
+
+// Off by default: without HOSTED_API the server never takes a full key.
+func TestHostedAPIIsOffByDefault(t *testing.T) {
+	r := setupTestRouter(t)
+	for _, path := range []string{"/v1/me", "/mcp", "/openapi.json"} {
+		if ct := get(r, path).Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+			t.Errorf("%s answers %s", path, ct)
+		}
+	}
+	if !strings.Contains(get(r, "/auth/mode").Body.String(), `"hosted_api":false`) {
+		t.Error("/auth/mode does not say hosted_api is off")
+	}
+}

@@ -29,11 +29,23 @@ type IntegrationHandler struct {
 	keys  repository.IntegrationKeyRepository
 	rekey repository.VaultRekeyRepository
 	items service.ItemService
+
+	hosted    bool
+	publicURL string
 }
 
 func NewIntegrationHandler(keys repository.IntegrationKeyRepository, rekey repository.VaultRekeyRepository, items service.ItemService) *IntegrationHandler {
 	return &IntegrationHandler{keys: keys, rekey: rekey, items: items}
 }
+
+// EnableHostedAPI makes the router serve REST and MCP with decrypted vaults,
+// published at publicURL.
+func (h *IntegrationHandler) EnableHostedAPI(publicURL string) {
+	h.hosted, h.publicURL = true, publicURL
+}
+
+// HostedAPI reports whether that is on, and the public URL.
+func (h *IntegrationHandler) HostedAPI() (bool, string) { return h.hosted, h.publicURL }
 
 func fail(c *gin.Context, status int, code, msg string) {
 	c.JSON(status, gin.H{"error": gin.H{"code": code, "message": msg}})

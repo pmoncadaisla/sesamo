@@ -71,6 +71,11 @@ type Client struct {
 
 // New builds a client for the server at baseURL (DefaultURL when empty).
 func New(baseURL, secret string) (*Client, error) {
+	return NewWithTransport(baseURL, secret, nil)
+}
+
+// NewWithTransport is New with the HTTP transport to use (nil for the default).
+func NewWithTransport(baseURL, secret string, transport http.RoundTripper) (*Client, error) {
 	key, err := ParseKey(secret)
 	if err != nil {
 		return nil, err
@@ -89,7 +94,8 @@ func New(baseURL, secret string) (*Client, error) {
 		base: u.String(),
 		key:  key,
 		http: &http.Client{
-			Timeout: 60 * time.Second,
+			Transport: transport,
+			Timeout:   60 * time.Second,
 			// An SSO proxy in front of the API shows up as a redirect: report
 			// it instead of following it with the credential attached.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

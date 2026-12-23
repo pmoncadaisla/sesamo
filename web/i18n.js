@@ -448,7 +448,7 @@ const es = {
   'landing.footer.downloads': 'Descargas',
   'landing.footer.privacy': 'Privacidad',
   'landing.footer.terms': 'Términos',
-  'landing.footer.tagline': 'Un producto MasOrange. Cifrado de extremo a extremo: el servidor nunca ve tus datos en claro.',
+  'landing.footer.tagline': 'Un producto MasOrange. Cifrado de extremo a extremo: el servidor solo guarda datos cifrados.',
 
   // Command palette
   'cmd.placeholder': 'Busca elementos o escribe un comando…',
@@ -584,6 +584,7 @@ const es = {
   'integrations.creating': 'Creando…',
   'integrations.once': 'Guárdala ahora: no se volverá a mostrar. Quien la tenga puede abrir las cajas elegidas.',
   'integrations.howto': 'Úsala con la herramienta sesamo, que descifra en tu equipo.',
+  'integrations.howtoHosted': 'Con la herramienta sesamo se descifra en tu equipo. Con la API REST y el MCP de este servidor descifra el servidor, en memoria y solo mientras responde.',
   'integrations.download': 'Descargar sesamo',
   'integrations.cli': 'Línea de comandos',
   'integrations.rest': 'API REST',
@@ -1051,7 +1052,7 @@ const en = {
   'landing.footer.downloads': 'Downloads',
   'landing.footer.privacy': 'Privacy',
   'landing.footer.terms': 'Terms',
-  'landing.footer.tagline': 'A MasOrange product. End-to-end encryption: the server never sees your data in the clear.',
+  'landing.footer.tagline': 'A MasOrange product. End-to-end encryption: the server only stores encrypted data.',
 
   // Command palette
   'cmd.placeholder': 'Search items or type a command…',
@@ -1187,6 +1188,7 @@ const en = {
   'integrations.creating': 'Creating…',
   'integrations.once': "Save it now: it won't be shown again. Anyone who has it can open the selected vaults.",
   'integrations.howto': 'Use it with the sesamo tool, which decrypts on your machine.',
+  'integrations.howtoHosted': 'The sesamo tool decrypts on your machine. With the REST API and MCP of this server, the server decrypts, in memory and only while it answers.',
   'integrations.download': 'Download sesamo',
   'integrations.cli': 'Command line',
   'integrations.rest': 'REST API',
@@ -1654,7 +1656,7 @@ const fr = {
   'landing.footer.downloads': 'Téléchargements',
   'landing.footer.privacy': 'Confidentialité',
   'landing.footer.terms': 'Conditions',
-  'landing.footer.tagline': 'Un produit MasOrange. Chiffrement de bout en bout : le serveur ne voit jamais vos données en clair.',
+  'landing.footer.tagline': 'Un produit MasOrange. Chiffrement de bout en bout : le serveur ne stocke que des données chiffrées.',
 
   // Command palette
   'cmd.placeholder': 'Recherchez des éléments ou tapez une commande…',
@@ -1790,6 +1792,7 @@ const fr = {
   'integrations.creating': 'Création…',
   'integrations.once': 'Enregistrez-la maintenant : elle ne sera plus affichée. Quiconque la possède peut ouvrir les coffres sélectionnés.',
   'integrations.howto': "Utilisez-la avec l'outil sesamo, qui déchiffre sur votre machine.",
+  'integrations.howtoHosted': "L'outil sesamo déchiffre sur votre machine. Avec l'API REST et le MCP de ce serveur, c'est le serveur qui déchiffre, en mémoire et seulement le temps de répondre.",
   'integrations.download': 'Télécharger sesamo',
   'integrations.cli': 'Ligne de commande',
   'integrations.rest': 'API REST',
