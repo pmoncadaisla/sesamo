@@ -3,7 +3,7 @@
   "info": {
     "title": "Sésamo gateway",
     "version": "1",
-    "description": "Served by `sesamo serve`. Decrypts locally: the Sésamo server only sees ciphertext. Each request carries an integration key (ssk_...) and sees only the vaults granted to it. The same process serves MCP (streamable HTTP) on /mcp."
+    "description": "Served by `sesamo serve`, which decrypts on the machine it runs on, and by Sésamo servers with HOSTED_API=true, which decrypt in memory while they answer. Each request carries an integration key (ssk_...) and sees only the vaults granted to it. The same process serves MCP (streamable HTTP) on /mcp."
   },
   "servers": [
     {

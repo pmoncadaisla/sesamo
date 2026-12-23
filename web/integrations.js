@@ -83,7 +83,7 @@ async function create() {
       vaults: deps.vaults().filter((v) => ids.has(v.id)),
       ...deps.secrets(),
     });
-    showToken(token);
+    showToken(token, await hostedAPI());
   } catch (e) {
     toast(e.message, true);
   } finally {
@@ -95,7 +95,16 @@ async function create() {
   }
 }
 
-function showToken(token) {
+/** Whether this server answers REST and MCP itself (HOSTED_API). */
+async function hostedAPI() {
+  try {
+    return (await (await fetch('/auth/mode')).json()).hosted_api === true;
+  } catch {
+    return false;
+  }
+}
+
+function showToken(token, hosted) {
   const { esc, escAttr, icon, t } = deps;
   const url = location.origin;
   const block = (title, code) => `<div class="integration-snippet"><span>${esc(title)}</span><pre>${esc(code)}</pre></div>`;
@@ -106,10 +115,14 @@ function showToken(token) {
       <button class="btn-icon" id="btn-copy-integration" title="${escAttr(t('actions.copy'))}">${icon('copy', { size: 15 })}</button>
     </div>
     <p class="share-warning">${icon('alert', { size: 14 })} <span>${esc(t('integrations.once'))}</span></p>
-    <p class="label-hint">${esc(t('integrations.howto'))} <a href="${RELEASES_URL}" target="_blank" rel="noopener">${esc(t('integrations.download'))}</a></p>
+    <p class="label-hint">${esc(t(hosted ? 'integrations.howtoHosted' : 'integrations.howto'))} <a href="${RELEASES_URL}" target="_blank" rel="noopener">${esc(t('integrations.download'))}</a></p>
     ${block(t('integrations.cli'), `sesamo login --url ${url}\nsesamo items`)}
-    ${block(t('integrations.rest'), `sesamo serve --url ${url}\ncurl -H "Authorization: Bearer $SESAMO_KEY" http://127.0.0.1:7373/v1/items`)}
-    ${block(t('integrations.mcp'), `sesamo login --url ${url}\nclaude mcp add sesamo -- sesamo mcp`)}`;
+    ${block(t('integrations.rest'), hosted
+    ? `curl -H "Authorization: Bearer $SESAMO_KEY" ${url}/v1/items`
+    : `sesamo serve --url ${url}\ncurl -H "Authorization: Bearer $SESAMO_KEY" http://127.0.0.1:7373/v1/items`)}
+    ${block(t('integrations.mcp'), hosted
+    ? `claude mcp add --transport http sesamo ${url}/mcp --header "Authorization: Bearer $SESAMO_KEY"`
+    : `sesamo login --url ${url}\nclaude mcp add sesamo -- sesamo mcp`)}`;
   $('integration-token').addEventListener('focus', (e) => e.target.select());
   $('btn-copy-integration').addEventListener('click', () => {
     navigator.clipboard.writeText(token)

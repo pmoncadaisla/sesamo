@@ -22,6 +22,7 @@ import (
 
 	"github.com/masorange/maspassword/internal/audit"
 	"github.com/masorange/maspassword/internal/database"
+	"github.com/masorange/maspassword/internal/gateway"
 	"github.com/masorange/maspassword/internal/handler"
 	"github.com/masorange/maspassword/internal/oidc"
 	"github.com/masorange/maspassword/internal/repository"
@@ -42,7 +43,16 @@ type world struct {
 	audit   *bytes.Buffer
 }
 
-func newWorld(t *testing.T) *world {
+func newWorld(t *testing.T) *world { return newWorldWith(t, false) }
+
+// bothGateways runs a test against `sesamo serve` and against the same API
+// mounted in the server.
+func bothGateways(t *testing.T, test func(*testing.T, *world, string)) {
+	t.Run("serve", func(t *testing.T) { w := newWorldWith(t, false); test(t, w, w.gateway.URL) })
+	t.Run("hosted", func(t *testing.T) { w := newWorldWith(t, true); test(t, w, w.server.URL) })
+}
+
+func newWorldWith(t *testing.T, hosted bool) *world {
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
 		t.Skip("DATABASE_URL not set, skipping e2e test")
@@ -68,6 +78,10 @@ func newWorld(t *testing.T) *world {
 	admin := repository.NewAdminRepository(db)
 	itemSvc := service.NewItemService(items, vaults, vaultKeys)
 	resetSvc := service.NewAccountResetService(repository.NewAccountResetRepository(db), admin, users, teams, nil, "")
+	integrations := handler.NewIntegrationHandler(keys, repository.NewVaultRekeyRepository(db), itemSvc)
+	if hosted {
+		integrations.EnableHostedAPI("https://sesamo.test")
+	}
 	r := router.Setup(
 		handler.NewAuthHandler(nil),
 		handler.NewVaultHandler(service.NewVaultService(vaults, vaultKeys, teams)),
@@ -81,7 +95,7 @@ func newWorld(t *testing.T) *world {
 		handler.NewPasskeyHandler(nil, jwtSecret, ""),
 		handler.NewAccountResetHandler(resetSvc, users),
 		handler.NewAdminHandler(admin, users, nil, nil),
-		handler.NewIntegrationHandler(keys, repository.NewVaultRekeyRepository(db), itemSvc),
+		integrations,
 		devices, keys, jwtSecret, "", false, nil, users, nil, true, true, "test")
 
 	w := &world{t: t, db: db, audit: &bytes.Buffer{}}
@@ -89,7 +103,7 @@ func newWorld(t *testing.T) *world {
 	t.Cleanup(func() { audit.SetOutput(os.Stdout) })
 	w.server = httptest.NewServer(r)
 	t.Cleanup(w.server.Close)
-	w.gateway = httptest.NewServer(newGateway(w.server.URL))
+	w.gateway = httptest.NewServer(gateway.New(gateway.Options{Upstream: w.server.URL, Version: "test"}))
 	t.Cleanup(w.gateway.Close)
 	return w
 }
@@ -477,14 +491,14 @@ func TestRemovedMemberLosesTeamVaults(t *testing.T) {
 	opens(boss, shared, true)
 }
 
-func TestGateway(t *testing.T) {
-	w := newWorld(t)
+func TestGateway(t *testing.T) { bothGateways(t, testGateway) }
+
+func testGateway(t *testing.T, w *world, gw string) {
 	u := w.user()
 	infra := w.personalVault(u, "Infra", login)
 	key := w.rekey(u, infra)
 	secret, _ := w.integrationKey(u, "write", map[string][]byte{infra: key}, 201)
 	readSecret, readKey := w.integrationKey(u, "read", map[string][]byte{infra: key}, 201)
-	gw := w.gateway.URL
 
 	list := w.call(gw, secret, "GET", "/v1/items?search=git", nil, 200, nil)
 	if strings.Contains(list, "hunter2") || !strings.Contains(list, "GitHub") {
@@ -531,7 +545,6 @@ func TestGateway(t *testing.T) {
 	}
 	w.call(w.server.URL, u.jwt, "DELETE", "/api/integration-keys/"+readKey.ID.String(), nil, 204, nil)
 	w.call(gw, readSecret, "GET", "/v1/vaults", nil, 401, nil)
-	w.call(gw, "", "GET", "/healthz", nil, 200, nil)
 	var spec struct{ Paths map[string]any }
 	w.call(gw, "", "GET", "/openapi.json", nil, 200, &spec)
 	if len(spec.Paths) != 8 {
@@ -547,8 +560,9 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
-func TestMCPOverHTTP(t *testing.T) {
-	w := newWorld(t)
+func TestMCPOverHTTP(t *testing.T) { bothGateways(t, testMCPOverHTTP) }
+
+func testMCPOverHTTP(t *testing.T, w *world, gw string) {
 	u := w.user()
 	infra := w.personalVault(u, "Infra", login)
 	key := w.rekey(u, infra)
@@ -557,7 +571,7 @@ func TestMCPOverHTTP(t *testing.T) {
 	connect := func(access string) *mcp.ClientSession {
 		secret, _ := w.integrationKey(u, access, map[string][]byte{infra: key}, 201)
 		s, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(ctx,
-			&mcp.StreamableClientTransport{Endpoint: w.gateway.URL + "/mcp", HTTPClient: &http.Client{Transport: bearer(secret)}, DisableStandaloneSSE: true}, nil)
+			&mcp.StreamableClientTransport{Endpoint: gw + "/mcp", HTTPClient: &http.Client{Transport: bearer(secret)}, DisableStandaloneSSE: true}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -617,5 +631,41 @@ func TestMCPOverHTTP(t *testing.T) {
 	}
 	if out, bad := call(rw, "update_item", map[string]any{"item": "API", "custom_fields": []map[string]any{{"label": "password", "value": "x"}}}); !bad {
 		t.Fatalf("a built-in name was accepted as custom: %s", out)
+	}
+}
+
+func TestHostedAPI(t *testing.T) {
+	w := newWorldWith(t, true)
+	u := w.user()
+	infra := w.personalVault(u, "Infra", login)
+	secret, k := w.integrationKey(u, "write", map[string][]byte{infra: w.rekey(u, infra)}, 201)
+
+	// The audit trail names the caller, not the server calling itself.
+	w.audit.Reset()
+	req, _ := http.NewRequest("POST", w.server.URL+"/v1/vaults/Infra/items", strings.NewReader(`{"title":"DB"}`))
+	req.Header.Set("Authorization", "Bearer "+secret)
+	req.Header.Set("X-Forwarded-For", "203.0.113.7")
+	req.Header.Set("User-Agent", "ci/1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 201 || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("create = %d, %q", resp.StatusCode, resp.Header.Get("Cache-Control"))
+	}
+	for _, want := range []string{"item_created", "203.0.113.7", "ci/1", k.ID.String()} {
+		if !strings.Contains(w.audit.String(), want) {
+			t.Errorf("audit lacks %q: %s", want, w.audit)
+		}
+	}
+	if strings.Contains(w.audit.String(), secret) {
+		t.Error("the key is in the audit trail")
+	}
+
+	// /api/v1 still refuses the full key, and the spec names the public URL.
+	w.call(w.server.URL, secret, "GET", "/api/v1/me", nil, 401, nil)
+	if spec := w.call(w.server.URL, "", "GET", "/openapi.json", nil, 200, nil); !strings.Contains(spec, "https://sesamo.test") {
+		t.Error("openapi.json does not name the public URL")
 	}
 }

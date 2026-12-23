@@ -22,6 +22,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/masorange/maspassword/internal/gateway"
 	"github.com/masorange/maspassword/pkg/sesamo"
 )
 
@@ -396,7 +397,7 @@ func cmdOTP(ctx context.Context, args []string) error {
 		return err
 	}
 	if *asJSON {
-		return printJSON(otpResponse{Code: code, Remaining: remaining})
+		return printJSON(gateway.OTP{Code: code, Remaining: remaining})
 	}
 	printValue(code)
 	return nil
