@@ -33,7 +33,7 @@ var cardTmpl = template.Must(template.New("card").Parse(`<!DOCTYPE html>
 </p>{{end}}
 </td></tr>
 <tr><td style="padding:16px 32px;border-top:1px solid #dddddd;color:#999999;font-size:12px;text-align:center;">
-Este es un mensaje autom&aacute;tico de S&eacute;samo, un producto MasOrange. No respondas a este correo.
+Este es un mensaje autom&aacute;tico de S&eacute;samo, un producto de Orange Espa&ntilde;a. No respondas a este correo.
 </td></tr>
 </table>
 </td></tr>
@@ -96,7 +96,7 @@ func renderTextCard(body, buttonURL, buttonLabel string) string {
 	if buttonURL != "" {
 		b.WriteString(fmt.Sprintf("\n%s: %s\n", buttonLabel, buttonURL))
 	}
-	b.WriteString("\n--\nEste es un mensaje automático de Sésamo, un producto MasOrange. No respondas a este correo.\n")
+	b.WriteString("\n--\nEste es un mensaje automático de Sésamo, un producto de Orange España. No respondas a este correo.\n")
 	return b.String()
 }
 
@@ -256,7 +256,7 @@ func RenderResetRequest(actor, link string, hours int) (subject, html, text stri
 
 var invitationBody = template.Must(template.New("invitation").Parse(
 	`<p>Hola,</p>
-<p><strong>{{.Actor}}</strong> te ha invitado a S&eacute;samo, el gestor de contrase&ntilde;as de MasOrange. Ya puedes entrar con tu cuenta corporativa: la primera vez crear&aacute;s una <strong>contrase&ntilde;a maestra</strong> que solo t&uacute; conoces y recibir&aacute;s una <strong>clave de recuperaci&oacute;n</strong>. Gu&aacute;rdala bien: sin ella y sin tu contrase&ntilde;a maestra nadie, ni siquiera nosotros, puede descifrar tus datos.</p>
+<p><strong>{{.Actor}}</strong> te ha invitado a S&eacute;samo, el gestor de contrase&ntilde;as de Orange Espa&ntilde;a. Ya puedes entrar con tu cuenta corporativa: la primera vez crear&aacute;s una <strong>contrase&ntilde;a maestra</strong> que solo t&uacute; conoces y recibir&aacute;s una <strong>clave de recuperaci&oacute;n</strong>. Gu&aacute;rdala bien: sin ella y sin tu contrase&ntilde;a maestra nadie, ni siquiera nosotros, puede descifrar tus datos.</p>
 <p>Si no esperabas esta invitaci&oacute;n, puedes ignorar este correo.</p>`))
 
 // RenderInvitation builds the email an admin sends when inviting someone to
@@ -272,7 +272,7 @@ func RenderInvitation(actor, baseURL string) (subject, html, text string, err er
 		return "", "", "", err
 	}
 	text = renderTextCard(fmt.Sprintf(
-		"Hola,\n\n%s te ha invitado a Sésamo, el gestor de contraseñas de MasOrange. Ya puedes entrar con tu cuenta corporativa: la primera vez crearás una contraseña maestra que solo tú conoces y recibirás una clave de recuperación. Guárdala bien: sin ella y sin tu contraseña maestra nadie, ni siquiera nosotros, puede descifrar tus datos.\n\nSi no esperabas esta invitación, puedes ignorar este correo.\n",
+		"Hola,\n\n%s te ha invitado a Sésamo, el gestor de contraseñas de Orange España. Ya puedes entrar con tu cuenta corporativa: la primera vez crearás una contraseña maestra que solo tú conoces y recibirás una clave de recuperación. Guárdala bien: sin ella y sin tu contraseña maestra nadie, ni siquiera nosotros, puede descifrar tus datos.\n\nSi no esperabas esta invitación, puedes ignorar este correo.\n",
 		actor), baseURL, "Entrar en Sésamo")
 	return subject, html, text, nil
 }

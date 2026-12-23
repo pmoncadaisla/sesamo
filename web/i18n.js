@@ -464,7 +464,7 @@ const es = {
   'landing.footer.downloads': 'Descargas',
   'landing.footer.privacy': 'Privacidad',
   'landing.footer.terms': 'Términos',
-  'landing.footer.tagline': 'Un producto MasOrange. Cifrado de extremo a extremo: el servidor solo guarda datos cifrados.',
+  'landing.footer.tagline': 'Un producto de Orange España. Cifrado de extremo a extremo: el servidor solo guarda datos cifrados.',
 
   // Command palette
   'cmd.placeholder': 'Busca elementos o escribe un comando…',
@@ -1084,7 +1084,7 @@ const en = {
   'landing.footer.downloads': 'Downloads',
   'landing.footer.privacy': 'Privacy',
   'landing.footer.terms': 'Terms',
-  'landing.footer.tagline': 'A MasOrange product. End-to-end encryption: the server only stores encrypted data.',
+  'landing.footer.tagline': 'An Orange España product. End-to-end encryption: the server only stores encrypted data.',
 
   // Command palette
   'cmd.placeholder': 'Search items or type a command…',
@@ -1704,7 +1704,7 @@ const fr = {
   'landing.footer.downloads': 'Téléchargements',
   'landing.footer.privacy': 'Confidentialité',
   'landing.footer.terms': 'Conditions',
-  'landing.footer.tagline': 'Un produit MasOrange. Chiffrement de bout en bout : le serveur ne stocke que des données chiffrées.',
+  'landing.footer.tagline': 'Un produit d’Orange España. Chiffrement de bout en bout : le serveur ne stocke que des données chiffrées.',
 
   // Command palette
   'cmd.placeholder': 'Recherchez des éléments ou tapez une commande…',
