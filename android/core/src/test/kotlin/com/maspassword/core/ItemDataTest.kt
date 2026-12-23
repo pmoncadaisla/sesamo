@@ -89,4 +89,12 @@ class ItemDataTest {
         assertFalse(d.matchesQuery("nothere"))
         assertFalse(d.matchesQuery("s3cret")) // passwords are NOT searched
     }
+
+    @Test
+    fun `the kind of a custom field survives a save`() {
+        val json = """{"type":"note","title":"t","customFields":[{"label":"E","value":"A=1","hidden":true,"kind":"env"},{"label":"L","value":"v","hidden":false}]}"""
+        val d = ItemData.fromJson(json)
+        assertEquals(listOf(CustomField("E", "A=1", true, "env"), CustomField("L", "v", false)), d.customFields)
+        assertEquals(d.customFields, ItemData.fromJson(d.toJson()).customFields)
+    }
 }

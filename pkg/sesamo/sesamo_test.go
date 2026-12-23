@@ -3,7 +3,9 @@ package sesamo
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -145,11 +147,11 @@ func TestNewRefusesPlainHTTP(t *testing.T) {
 
 func TestMergeCustomFields(t *testing.T) {
 	visible := false
-	current := []CustomField{{"PIN", "1", true}, {"Host", "a", false}, {"Dup", "x", false}, {"dup", "y", false}, {"", "loose", true}}
+	current := []CustomField{{Label: "PIN", Value: "1", Hidden: true}, {Label: "Host", Value: "a", Hidden: false}, {Label: "Dup", Value: "x", Hidden: false}, {Label: "dup", Value: "y", Hidden: false}, {Label: "", Value: "loose", Hidden: true}}
 	got, err := MergeCustomFields(current, []CustomFieldEdit{
 		{Label: "pin", Value: "2"}, {Label: "Host", Value: ""}, {Label: " New ", Value: "n"}, {Label: "Port", Value: "80", Hidden: &visible},
 	})
-	want := []CustomField{{"PIN", "2", true}, {"Dup", "x", false}, {"dup", "y", false}, {"", "loose", true}, {"New", "n", true}, {"Port", "80", false}}
+	want := []CustomField{{Label: "PIN", Value: "2", Hidden: true}, {Label: "Dup", Value: "x", Hidden: false}, {Label: "dup", Value: "y", Hidden: false}, {Label: "", Value: "loose", Hidden: true}, {Label: "New", Value: "n", Hidden: true}, {Label: "Port", Value: "80", Hidden: false}}
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("got %v, %v", got, err)
 	}
@@ -159,6 +161,89 @@ func TestMergeCustomFields(t *testing.T) {
 	for _, bad := range []CustomFieldEdit{{Label: " ", Value: "x"}, {Label: "Dup", Value: "z"}, {Label: "Gone"}, {Label: "otp", Value: "x"}, {Label: "notes", Value: "x"}} {
 		if _, err := MergeCustomFields(current, []CustomFieldEdit{bad}); err == nil {
 			t.Errorf("%+v was accepted", bad)
+		}
+	}
+}
+
+func TestKindsAreTheSharedList(t *testing.T) {
+	raw, err := os.ReadFile("../../testdata/field-kinds.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shared struct{ Kinds []string }
+	if err := json.Unmarshal(raw, &shared); err != nil || !slices.Equal(shared.Kinds, Kinds) {
+		t.Fatalf("kinds differ (%v):\n%v\n%v", err, shared.Kinds, Kinds)
+	}
+}
+
+func TestFileFields(t *testing.T) {
+	content := "\x89PNG\x00\xff"
+	b64 := base64.StdEncoding.EncodeToString([]byte(content))
+	it := item(t, `{"type":"note","title":"a","attachments":[{"name":"loose.txt","type":"","size":1,"data":"eA=="}],"customFields":[{"label":"Env","value":"A=1\nB=2","hidden":true,"kind":"env"}]}`)
+
+	change := func(edits ...CustomFieldEdit) error {
+		merged, err := MergeCustomFields(it.customFields(), edits)
+		if err != nil {
+			return err
+		}
+		data, err := it.apply(Change{CustomFields: &merged})
+		if err != nil {
+			return err
+		}
+		plain, err := json.Marshal(data)
+		if err != nil {
+			return err
+		}
+		if it.data, err = parseData(plain); err != nil {
+			return err
+		}
+		return nil
+	}
+	names := func() (out []string) {
+		for _, a := range attachments(it.data) {
+			out = append(out, attachmentName(a))
+		}
+		return out
+	}
+
+	if err := change(CustomFieldEdit{Label: "Firma", Value: "firma.png", Kind: "image", Data: b64}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := it.Field("firma"); err != nil || got != content {
+		t.Fatalf("file content = %q, %v", got, err)
+	}
+	if want := (CustomField{Label: "Env", Value: "A=1\nB=2", Hidden: true, Kind: "env"}); it.customFields()[0] != want {
+		t.Fatalf("an untouched field changed: %+v", it.customFields()[0])
+	}
+	plain, _ := json.Marshal(it.data["customFields"])
+	if strings.Contains(string(plain), b64) {
+		t.Fatalf("the content was stored in the field: %s", plain)
+	}
+	if text, enc := Printable(content); text != b64 || enc != "base64" {
+		t.Fatalf("Printable = %q, %q", text, enc)
+	}
+
+	// Another edit keeps the file; replacing and removing the field do not
+	// leave the old one behind, nor touch files that belong to no field.
+	if err := change(CustomFieldEdit{Label: "Env", Value: "A=2"}); err != nil || !slices.Equal(names(), []string{"loose.txt", "firma.png"}) {
+		t.Fatalf("%v, %v", names(), err)
+	}
+	if err := change(CustomFieldEdit{Label: "Firma", Value: "otra.png", Data: b64}); err != nil || !slices.Equal(names(), []string{"loose.txt", "otra.png"}) {
+		t.Fatalf("%v, %v", names(), err)
+	}
+	if err := change(CustomFieldEdit{Label: "Firma"}); err != nil || !slices.Equal(names(), []string{"loose.txt"}) {
+		t.Fatalf("%v, %v", names(), err)
+	}
+
+	for _, bad := range []CustomFieldEdit{
+		{Label: "x", Value: "v", Kind: "nope"},
+		{Label: "x", Value: "v", Kind: "json", Data: b64},
+		{Label: "x", Value: "v.bin", Kind: "file"},
+		{Label: "x", Value: "v.bin", Kind: "file", Data: "not base64!"},
+		{Label: "x", Value: "v.bin", Kind: "file", Data: base64.StdEncoding.EncodeToString(make([]byte, maxFileBytes+1))},
+	} {
+		if err := change(bad); err == nil {
+			t.Errorf("%s %q was accepted", bad.Kind, bad.Value)
 		}
 	}
 }

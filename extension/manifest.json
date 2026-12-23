@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Sésamo",
-  "version": "0.22.0",
+  "version": "0.23.0",
   "description": "Gestor de contraseñas zero-knowledge: autocompletado integrado, passkeys, tarjetas, 2FA, guardado y generador",
   "permissions": [
     "storage",

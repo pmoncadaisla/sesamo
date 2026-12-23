@@ -672,6 +672,13 @@
                   "properties": {
                     "value": {
                       "type": "string"
+                    },
+                    "encoding": {
+                      "type": "string",
+                      "enum": [
+                        "base64"
+                      ],
+                      "description": "Present when the value is the content of a binary file."
                     }
                   }
                 }
@@ -884,6 +891,38 @@
                 },
                 "hidden": {
                   "type": "boolean"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "text",
+                    "password",
+                    "multiline",
+                    "url",
+                    "file",
+                    "image",
+                    "email",
+                    "phone",
+                    "date",
+                    "json",
+                    "env",
+                    "certificate",
+                    "gcp_service_account",
+                    "aws_credentials",
+                    "azure_credentials",
+                    "kubeconfig",
+                    "api_token",
+                    "ssh_private_key",
+                    "ssh_public_key",
+                    "private_key",
+                    "pgp_key",
+                    "jwt",
+                    "connection_string",
+                    "iban",
+                    "wifi",
+                    "seed_phrase"
+                  ],
+                  "description": "What the value is, so the apps show it properly. For file and image the value is the file name; read the content with /v1/resolve."
                 }
               }
             }
@@ -926,6 +965,42 @@
                 },
                 "hidden": {
                   "type": "boolean"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "text",
+                    "password",
+                    "multiline",
+                    "url",
+                    "file",
+                    "image",
+                    "email",
+                    "phone",
+                    "date",
+                    "json",
+                    "env",
+                    "certificate",
+                    "gcp_service_account",
+                    "aws_credentials",
+                    "azure_credentials",
+                    "kubeconfig",
+                    "api_token",
+                    "ssh_private_key",
+                    "ssh_public_key",
+                    "private_key",
+                    "pgp_key",
+                    "jwt",
+                    "connection_string",
+                    "iban",
+                    "wifi",
+                    "seed_phrase"
+                  ],
+                  "description": "What the value is, so the apps show it properly. For file and image the value is the file name; read the content with /v1/resolve."
+                },
+                "data": {
+                  "type": "string",
+                  "description": "Content of a new file or image in base64, up to 2 MB."
                 }
               }
             }
@@ -984,6 +1059,42 @@
                 },
                 "hidden": {
                   "type": "boolean"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "text",
+                    "password",
+                    "multiline",
+                    "url",
+                    "file",
+                    "image",
+                    "email",
+                    "phone",
+                    "date",
+                    "json",
+                    "env",
+                    "certificate",
+                    "gcp_service_account",
+                    "aws_credentials",
+                    "azure_credentials",
+                    "kubeconfig",
+                    "api_token",
+                    "ssh_private_key",
+                    "ssh_public_key",
+                    "private_key",
+                    "pgp_key",
+                    "jwt",
+                    "connection_string",
+                    "iban",
+                    "wifi",
+                    "seed_phrase"
+                  ],
+                  "description": "What the value is, so the apps show it properly. For file and image the value is the file name; read the content with /v1/resolve."
+                },
+                "data": {
+                  "type": "string",
+                  "description": "Content of a new file or image in base64, up to 2 MB."
                 }
               }
             }

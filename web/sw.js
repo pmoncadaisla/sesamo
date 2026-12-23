@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sesamo-v31';
+const CACHE_NAME = 'sesamo-v32';
 // '/app' is the app shell (also the manifest start_url). '/' (landing) and
 // '/index.html' (301 → /app) are intentionally NOT cached: redirects poison
 // the cache for navigations, and the landing should always come from the
@@ -17,6 +17,8 @@ const ASSETS = [
   '/i18n.js',
   '/icons.js',
   '/attachments.js',
+  '/fieldkinds.js',
+  '/fieldeditor.js',
   '/sharelink.js',
   '/duplicates.js',
   '/onboarding.js',

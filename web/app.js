@@ -10,6 +10,8 @@ import { readKdbx, kdbxEntriesToItems } from '/kdbx-read.js';
 import { initI18n, getLocale, setLocale, t, applyI18n, LOCALES } from '/i18n.js';
 import { icon, faviconUrl } from '/icons.js';
 import { MAX_ATTACHMENTS, fileToAttachment, attachmentDataUrl, formatSize } from '/attachments.js';
+import { kindOf, parseParts, summarize } from '/fieldkinds.js';
+import { initFieldEditor, fillFields, readFields, clearFields, addNewField, watchPaste, clearSuggestions, openKindPicker, closeKindPicker, PREVIEWABLE } from '/fieldeditor.js';
 import { createSharePayload, decryptSharePayload, buildShareUrl, parseShareHash } from '/sharelink.js';
 import { findDuplicateGroups } from '/duplicates.js';
 import { initOnboarding, onboardingStepDone, shouldShowWelcome } from '/onboarding.js';
@@ -1536,7 +1538,7 @@ async function openItem(id) {
 // Build a single detail field row. Copy/reveal use event delegation (see wireCopyReveal).
 function fieldRow(label, value, opts = {}) {
   if (value == null || value === '') return '';
-  const { mono = false, masked = false, url = false, audit = '' } = opts;
+  const { mono = false, masked = false, url = false, audit = '', file = '' } = opts;
   const enc = encodeURIComponent(value);
   let valHtml;
   if (url) {
@@ -1549,7 +1551,8 @@ function fieldRow(label, value, opts = {}) {
   const auditAttr = masked ? ` data-audit="${escAttr(audit || 'secret')}"` : '';
   const reveal = masked ? `<button class="btn-icon js-reveal"${auditAttr} title="${escAttr(t('actions.show'))}">${icon('eye', { size: 15 })}</button>` : '';
   const copy = `<button class="btn-icon js-copy"${auditAttr} data-copy="${enc}" title="${escAttr(t('actions.copy'))}">${icon('copy', { size: 15 })}</button>`;
-  return `<div class="field"><div class="field-main"><div class="field-label">${esc(label)}</div>${valHtml}</div><div class="field-actions">${reveal}${copy}</div></div>`;
+  const save = file ? `<button class="btn-icon js-save"${auditAttr} data-copy="${enc}" data-file="${escAttr(file)}" title="${escAttr(t('Descargar'))}">${icon('download', { size: 15 })}</button>` : '';
+  return `<div class="field"><div class="field-main"><div class="field-label">${esc(label)}</div>${valHtml}</div><div class="field-actions">${reveal}${copy}${save}</div></div>`;
 }
 
 function totpFieldHtml() {
@@ -1581,6 +1584,36 @@ function attachmentRowHtml(att) {
     <span class="attachment-size">${esc(formatSize(att.size))}</span>
     <a class="btn-icon" href="${escAttr(attachmentDataUrl(att))}" download="${escAttr(name)}" title="${escAttr(t('Descargar'))}">${icon('download', { size: 15 })}</a>
   </div>`;
+}
+
+// A custom field, shown according to its kind.
+function customFieldHtml(cf, attachments) {
+  const kind = kindOf(cf);
+  const label = cf.label || t('items.customFields.label');
+  const plain = { masked: !!cf.hidden, mono: !!cf.hidden || !!kind.multiline, audit: 'custom' };
+
+  if (kind.file) {
+    const att = attachments.find(a => a.name === cf.value);
+    if (!att) return fieldRow(label, cf.value ? t('fieldkinds.missing', { name: cf.value }) : '');
+    const preview = PREVIEWABLE.test(att.type) ? `<img class="field-image" src="${escAttr(attachmentDataUrl(att))}" alt="${escAttr(label)}">` : '';
+    return `<div class="field field-block"><div class="field-main"><div class="field-label">${esc(label)}</div>${preview}${attachmentRowHtml(att)}</div></div>`;
+  }
+
+  const parts = kind.parts && parseParts(kind.id, cf.value);
+  if (parts) {
+    const enc = encodeURIComponent(cf.value);
+    const whole = `<button class="btn-icon js-copy" data-audit="custom" data-copy="${enc}" title="${escAttr(t('actions.copy'))}">${icon('copy', { size: 15 })}</button>` +
+      (kind.ext ? `<button class="btn-icon js-save" data-audit="custom" data-copy="${enc}" data-file="${escAttr(`${label}.${kind.ext}`)}" title="${escAttr(t('Descargar'))}">${icon('download', { size: 15 })}</button>` : '');
+    return `<div class="field-group"><div class="field-group-title">${icon(kind.icon, { size: 13 })} <span>${esc(label)}</span>${whole}</div>` +
+      kind.parts.map(([name, text, secret]) => fieldRow(text, parts[name], { masked: !!secret, mono: true, audit: 'custom' })).join('') + '</div>';
+  }
+  if (kind.id === 'url' && !cf.hidden) return fieldRow(label, cf.value, { url: true });
+
+  const summary = summarize(kind.id, cf.value);
+  const row = fieldRow(label, cf.value, { ...plain, file: kind.ext ? `${label}.${kind.ext}` : '' });
+  if (!summary.length) return row;
+  return `<div class="field-group"><div class="field-group-title">${icon(kind.icon, { size: 13 })} ${esc(label)}</div>` +
+    summary.map(([name, text]) => fieldRow(name, text, { mono: true })).join('') + row + '</div>';
 }
 
 // Render the detail panel for any item type.
@@ -1657,13 +1690,13 @@ function renderDetail(data) {
   const cfs = data.customFields || [];
   if (cfs.length) {
     html += `<div class="detail-section-title">${esc(t('items.customFields'))}</div>`;
-    for (const cf of cfs) {
-      html += fieldRow(cf.label || t('items.customFields.label'), cf.value, { masked: !!cf.hidden, mono: !!cf.hidden, audit: 'custom' });
-    }
+    for (const cf of cfs) html += customFieldHtml(cf, data.attachments || []);
   }
 
   // Attachments (inside the encrypted blob): download as data URLs, nothing leaves the device.
-  const atts = data.attachments || [];
+  // Those that belong to a field are shown with it.
+  const owned = new Set(cfs.filter(cf => kindOf(cf).file).map(cf => cf.value));
+  const atts = (data.attachments || []).filter(att => !owned.has(att.name));
   if (atts.length) {
     html += `<div class="detail-section-title">${esc(t('items.attachments'))}</div>`;
     html += atts.map(att => attachmentRowHtml(att)).join('');
@@ -2134,7 +2167,7 @@ function renderFormAttachments() {
 
 async function addFormAttachments(fileList) {
   for (const f of fileList) {
-    if (formAttachments.length >= MAX_ATTACHMENTS) {
+    if (formAttachments.length + readFields().attachments.length >= MAX_ATTACHMENTS) {
       toast(t('Máximo {n} adjuntos por elemento', { n: MAX_ATTACHMENTS }), true);
       break;
     }
@@ -2148,32 +2181,6 @@ async function addFormAttachments(fileList) {
   renderFormAttachments();
 }
 
-// --- Item form: custom fields (state lives in the DOM rows) ---
-function addCustomFieldRow(cf = { label: '', value: '', hidden: false }) {
-  const list = document.getElementById('custom-fields-list');
-  if (!list) return;
-  const row = document.createElement('div');
-  row.className = 'cf-row';
-  row.innerHTML = `
-    <input type="text" class="cf-label" placeholder="${escAttr(t('items.customFields.label'))}" autocomplete="off">
-    <input type="text" class="cf-value" placeholder="${escAttr(t('items.customFields.value'))}" autocomplete="off">
-    <label class="cf-hidden-toggle" title="${escAttr(t('actions.hide'))}"><input type="checkbox" class="cf-hidden">${icon('eyeOff', { size: 14 })}</label>
-    <button type="button" class="btn-icon btn-icon-danger cf-remove" title="${escAttr(t('actions.delete'))}">${icon('x', { size: 14 })}</button>`;
-  row.querySelector('.cf-label').value = cf.label || '';
-  row.querySelector('.cf-value').value = cf.value || '';
-  row.querySelector('.cf-hidden').checked = !!cf.hidden;
-  row.querySelector('.cf-remove').addEventListener('click', () => row.remove());
-  list.appendChild(row);
-}
-
-function readCustomFields() {
-  return [...document.querySelectorAll('#custom-fields-list .cf-row')].map(row => ({
-    label: row.querySelector('.cf-label').value.trim(),
-    value: row.querySelector('.cf-value').value,
-    hidden: row.querySelector('.cf-hidden').checked,
-  })).filter(cf => cf.label || cf.value);
-}
-
 async function saveItem() {
   const title = val('item-title-input');
   if (!title) return toast(t('toast.enterTitle'), true);
@@ -2181,7 +2188,12 @@ async function saveItem() {
   const tags = val('item-tags-input').split(',').map(s => s.trim()).filter(Boolean);
   const favorite = document.getElementById('item-fav-input').checked;
 
-  const dataObj = { type: itemFormType, title, favorite, notes: val('item-notes-input') };
+  // Start from what the item already holds: whatever this form does not show,
+  // such as a passkey saved by the extension, has to survive an edit.
+  const dataObj = { ...(editingItem?._data || {}) };
+  for (const key of FORM_KEYS) delete dataObj[key];
+  if (itemFormType !== 'login') delete dataObj.passkey;
+  Object.assign(dataObj, { type: itemFormType, title, favorite, notes: val('item-notes-input') });
   if (tags.length) dataObj.tags = tags;
 
   if (itemFormType === 'login') {
@@ -2212,9 +2224,10 @@ async function saveItem() {
   // Common extras — ALL stored inside the encrypted blob (zero-knowledge).
   const iconVal = val('item-icon-input');
   if (iconVal) dataObj.icon = [...iconVal].slice(0, 4).join('');
-  const customFields = readCustomFields();
-  if (customFields.length) dataObj.customFields = customFields;
-  if (formAttachments.length) dataObj.attachments = formAttachments;
+  const fields = readFields(formAttachments);
+  if (fields.customFields.length) dataObj.customFields = fields.customFields;
+  const attachments = [...formAttachments, ...fields.attachments];
+  if (attachments.length) dataObj.attachments = attachments;
 
   const key = await getVaultDecryptionKey(currentVault);
   const dataEnc = await encrypt(key, JSON.stringify(dataObj));
@@ -2243,6 +2256,14 @@ async function saveItem() {
   }
 }
 
+// Keys of the decrypted item that saveItem() writes from the form.
+const FORM_KEYS = [
+  'type', 'title', 'favorite', 'notes', 'tags', 'icon', 'customFields', 'attachments',
+  'username', 'password', 'url', 'totp_secret', 'pwChangedAt',
+  'card_holder', 'card_number', 'card_brand', 'card_exp', 'card_cvv', 'card_pin',
+  'id_fullname', 'id_email', 'id_phone', 'id_address', 'id_company',
+];
+
 const FORM_FIELDS = [
   'item-title-input', 'item-user-input', 'item-pw-input', 'item-url-input',
   'item-totp-input', 'item-notes-input', 'item-tags-input', 'item-icon-input',
@@ -2256,7 +2277,9 @@ function clearItemForm() {
   document.getElementById('item-fav-input').checked = false;
   formAttachments = [];
   renderFormAttachments();
-  document.getElementById('custom-fields-list').innerHTML = '';
+  closeKindPicker();
+  clearFields();
+  clearSuggestions(document.getElementById('modal-item'));
   renderStrengthInto('item-pw-strength', '');
   setItemFormType('login');
   editingItem = null;
@@ -2285,10 +2308,9 @@ function fillItemForm(data) {
   document.getElementById('item-id-phone').value = data.id_phone || '';
   document.getElementById('item-id-address').value = data.id_address || '';
   document.getElementById('item-id-company').value = data.id_company || '';
-  formAttachments = [...(data.attachments || [])];
+  clearSuggestions(document.getElementById('modal-item'));
+  formAttachments = fillFields(data.customFields, data.attachments);
   renderFormAttachments();
-  document.getElementById('custom-fields-list').innerHTML = '';
-  (data.customFields || []).forEach(cf => addCustomFieldRow(cf));
   renderStrengthInto('item-pw-strength', data.password || '');
 }
 
@@ -3408,6 +3430,15 @@ function wireCopyReveal(root) {
       navigator.clipboard.writeText(text).then(() => toast(t('toast.copied')));
       return;
     }
+    const saveBtn = e.target.closest('.js-save');
+    if (saveBtn) {
+      if (saveBtn.dataset.audit) reportAudit('item.secret_copied', { field: saveBtn.dataset.audit, ...itemAuditRef() });
+      const url = URL.createObjectURL(new Blob([decodeURIComponent(saveBtn.dataset.copy)], { type: 'application/octet-stream' }));
+      const a = Object.assign(document.createElement('a'), { href: url, download: saveBtn.dataset.file.replace(/[\\/:*?"<>|]/g, '_') });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      return;
+    }
     const reveal = e.target.closest('.js-reveal');
     if (reveal) {
       const valEl = reveal.closest('.field, .mini-field')?.querySelector('.field-value, .mini-value');
@@ -3570,7 +3601,23 @@ document.addEventListener('DOMContentLoaded', async () => {
     formAttachments.splice(Number(btn.dataset.i), 1);
     renderFormAttachments();
   });
-  document.getElementById('btn-add-custom-field').addEventListener('click', () => addCustomFieldRow());
+  initFieldEditor({
+    list: document.getElementById('custom-fields-list'),
+    toast,
+    looseCount: () => formAttachments.length,
+    // A one-time password has its own field in a login, unless it is taken.
+    takeTotp: (value, test = false) => {
+      const input = document.getElementById('item-totp-input');
+      if (itemFormType !== 'login' || (input.value && input.value !== value)) return false;
+      if (!test) input.value = value;
+      return true;
+    },
+  });
+  const addFieldBtn = document.getElementById('btn-add-custom-field');
+  addFieldBtn.addEventListener('click', () => openKindPicker(addFieldBtn, kind => addNewField(kind)));
+  watchPaste(document.getElementById('item-notes-input'));
+  watchPaste(document.getElementById('item-pw-input'), { strict: true });
+  watchPaste(document.getElementById('item-user-input'), { strict: true });
 
   // Detail actions (favorite / share / edit / delete / history / breach check)
   wireCopyReveal(document.getElementById('detail-content'));
@@ -3757,6 +3804,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (overlay.classList.contains('active')) closeCmdPalette(); else openCmdPalette();
     } else if (e.key === 'Escape') {
       closeCmdPalette();
+      closeKindPicker();
       document.querySelectorAll('.modal-overlay.active').forEach(m => m.classList.remove('active'));
     }
   });

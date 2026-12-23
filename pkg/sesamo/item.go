@@ -43,6 +43,10 @@ type CustomField struct {
 	Label  string `json:"label"`
 	Value  string `json:"value"`
 	Hidden bool   `json:"hidden"`
+	Kind   string `json:"kind,omitempty"` // one of Kinds
+	// Data is the content of a new file, in base64. Only for writing: it is
+	// stored as an attachment, never in the field.
+	Data string `json:"data,omitempty"`
 }
 
 // Summary identifies an item without revealing anything secret.
@@ -121,8 +125,9 @@ func (it *Item) customFields() []CustomField {
 		label, _ := m["label"].(string)
 		value, _ := m["value"].(string)
 		hidden, _ := m["hidden"].(bool)
+		kind, _ := m["kind"].(string)
 		if label != "" || value != "" {
-			out = append(out, CustomField{Label: label, Value: value, Hidden: hidden})
+			out = append(out, CustomField{Label: label, Value: value, Hidden: hidden, Kind: kind})
 		}
 	}
 	return out
@@ -181,7 +186,8 @@ func (it *Item) Outline() Outline {
 }
 
 // Field returns one value by name: a stored field, "title", "otp" for the
-// current one-time code, or the label of a custom field.
+// current one-time code, or the label of a custom field. For a file it is the
+// content, which may not be text.
 func (it *Item) Field(name string) (string, error) {
 	if name == OTPField {
 		code, _, err := it.OTP(time.Now())
@@ -197,6 +203,9 @@ func (it *Item) Field(name string) (string, error) {
 	}
 	for _, cf := range it.customFields() {
 		if strings.EqualFold(cf.Label, name) {
+			if cf.isFile() {
+				return it.file(cf.Value)
+			}
 			return cf.Value, nil
 		}
 	}
@@ -221,6 +230,8 @@ type CustomFieldEdit struct {
 	Label  string `json:"label" jsonschema:"name of the field; an existing one is found by it, ignoring case"`
 	Value  string `json:"value" jsonschema:"empty removes the field"`
 	Hidden *bool  `json:"hidden,omitempty" jsonschema:"whether the value is secret. If omitted, an existing field keeps its setting and a new one is hidden"`
+	Kind   string `json:"kind,omitempty" jsonschema:"what the value is, so the apps show it properly: text, password, multiline, url, email, phone, date, json, env, certificate, gcp_service_account (the JSON key), aws_credentials (as in ~/.aws/credentials), azure_credentials (JSON), kubeconfig, api_token, ssh_private_key, ssh_public_key, private_key, pgp_key, jwt, connection_string, iban, wifi (WIFI:T:WPA;S:name;P:password;;), seed_phrase, or file and image, whose value is the file name and whose content goes in data"`
+	Data   string `json:"data,omitempty" jsonschema:"content of a file or image in base64, up to 2 MB"`
 }
 
 // MergeCustomFields applies edits over the current fields and keeps the rest.
@@ -249,11 +260,14 @@ func MergeCustomFields(current []CustomField, edits []CustomFieldEdit) ([]Custom
 		case at < 0 && reservedLabel(label):
 			return nil, fmt.Errorf("%w: %q is a built-in field, not a custom one", ErrInvalid, label)
 		case at < 0:
-			out = append(out, CustomField{Label: label, Value: e.Value, Hidden: e.Hidden == nil || *e.Hidden})
+			out = append(out, CustomField{Label: label, Value: e.Value, Hidden: e.Hidden == nil || *e.Hidden, Kind: e.Kind, Data: e.Data})
 		case e.Value == "":
 			out = slices.Delete(out, at, at+1)
 		default:
-			out[at].Value = e.Value
+			out[at].Value, out[at].Data = e.Value, e.Data
+			if e.Kind != "" {
+				out[at].Kind = e.Kind
+			}
 			if e.Hidden != nil {
 				out[at].Hidden = *e.Hidden
 			}
@@ -324,10 +338,8 @@ func applyChange(data map[string]any, typ string, ch Change) (map[string]any, er
 		}
 	}
 	if ch.CustomFields != nil {
-		if len(*ch.CustomFields) == 0 {
-			delete(data, "customFields")
-		} else {
-			data["customFields"] = *ch.CustomFields
+		if err := setCustomFields(data, *ch.CustomFields); err != nil {
+			return nil, err
 		}
 	}
 

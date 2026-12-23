@@ -33,7 +33,8 @@ type (
 		Field string `json:"field" jsonschema:"one of the item's fields or secret_fields: password, otp (current one-time code), notes, card_number..., or a custom field label"`
 	}
 	secretOut struct {
-		Value string `json:"value"`
+		Value    string `json:"value"`
+		Encoding string `json:"encoding,omitempty" jsonschema:"base64 when the value is a binary file"`
 	}
 	createIn struct {
 		Vault string `json:"vault" jsonschema:"vault name or id"`
@@ -99,7 +100,8 @@ func NewMCPServer(client *sesamo.Client, canWrite bool, version string) *mcp.Ser
 				return nil, secretOut{}, err
 			}
 			value, err := it.Field(in.Field)
-			return nil, secretOut{Value: value}, err
+			text, encoding := sesamo.Printable(value)
+			return nil, secretOut{Value: text, Encoding: encoding}, err
 		})
 
 	if !canWrite {

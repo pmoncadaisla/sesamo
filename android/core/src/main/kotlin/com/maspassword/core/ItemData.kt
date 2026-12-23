@@ -4,7 +4,8 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
-data class CustomField(val label: String, val value: String, val hidden: Boolean)
+/** [kind] says what the value is (see web/fieldkinds.js); empty for plain text. */
+data class CustomField(val label: String, val value: String, val hidden: Boolean, val kind: String = "")
 
 data class Attachment(val name: String, val type: String, val size: Long, val data: String)
 
@@ -118,7 +119,9 @@ data class ItemData(
         } else {
             val arr = JSONArray()
             for (cf in cleanCf) {
-                arr.put(JSONObject().put("label", cf.label).put("value", cf.value).put("hidden", cf.hidden))
+                val f = JSONObject().put("label", cf.label).put("value", cf.value).put("hidden", cf.hidden)
+                if (cf.kind.isNotEmpty()) f.put("kind", cf.kind)
+                arr.put(f)
             }
             o.put("customFields", arr)
         }
@@ -176,6 +179,7 @@ data class ItemData(
                             label = if (cf.isNull("label")) "" else cf.optString("label"),
                             value = if (cf.isNull("value")) "" else cf.optString("value"),
                             hidden = cf.optBoolean("hidden", false),
+                            kind = if (cf.isNull("kind")) "" else cf.optString("kind"),
                         ),
                     )
                 }

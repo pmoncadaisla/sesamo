@@ -110,17 +110,26 @@ struct ItemAvatarView: View {
                 .fill(SesamoTheme.accent.opacity(0.14))
             if !data.icon.trimmingCharacters(in: .whitespaces).isEmpty {
                 Text(data.icon).font(.system(size: size * 0.52))
-            } else if data.isLogin, let first = data.title.trimmingCharacters(in: .whitespaces).first {
-                Text(String(first).uppercased())
-                    .font(.system(size: size * 0.44, weight: .bold))
-                    .foregroundStyle(SesamoTheme.accent)
+            } else if data.isLogin, let host = Favicon.host(of: data.url) {
+                FaviconView(host: host, size: size) { placeholder }
             } else {
-                Image(systemName: SesamoTheme.iconName(for: data.type))
-                    .font(.system(size: size * 0.42, weight: .semibold))
-                    .foregroundStyle(SesamoTheme.accent)
+                placeholder
             }
         }
         .frame(width: size, height: size)
+    }
+
+    @ViewBuilder
+    private var placeholder: some View {
+        if data.isLogin, let first = data.title.trimmingCharacters(in: .whitespaces).first {
+            Text(String(first).uppercased())
+                .font(.system(size: size * 0.44, weight: .bold))
+                .foregroundStyle(SesamoTheme.accent)
+        } else {
+            Image(systemName: SesamoTheme.iconName(for: data.type))
+                .font(.system(size: size * 0.42, weight: .semibold))
+                .foregroundStyle(SesamoTheme.accent)
+        }
     }
 }
 

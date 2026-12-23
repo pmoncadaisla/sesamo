@@ -1,24 +1,28 @@
 import Foundation
 
-/// A custom field stored inside the encrypted blob: {label, value, hidden}.
+/// A custom field stored inside the encrypted blob: {label, value, hidden, kind}.
+/// `kind` is empty in fields that are plain text or a password.
 public struct CustomField: Equatable, Hashable, Sendable, Codable {
     public var label: String
     public var value: String
     public var hidden: Bool
+    public var kind: String
 
-    public init(label: String, value: String, hidden: Bool) {
+    public init(label: String, value: String, hidden: Bool, kind: String = "") {
         self.label = label
         self.value = value
         self.hidden = hidden
+        self.kind = kind
     }
 
-    private enum CodingKeys: String, CodingKey { case label, value, hidden }
+    private enum CodingKeys: String, CodingKey { case label, value, hidden, kind }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         label = c.lenientString(.label)
         value = c.lenientString(.value)
         hidden = c.lenientBool(.hidden)
+        kind = c.lenientString(.kind)
     }
 }
 
@@ -278,7 +282,20 @@ public struct ItemData: Equatable, Sendable {
         if cleanFields.isEmpty {
             dict.removeValue(forKey: "customFields")
         } else {
-            dict["customFields"] = cleanFields.map { ["label": $0.label, "value": $0.value, "hidden": $0.hidden] }
+            dict["customFields"] = cleanFields.map { cf -> [String: Any] in
+                var out: [String: Any] = ["label": cf.label, "value": cf.value, "hidden": cf.hidden]
+                if !cf.kind.isEmpty { out["kind"] = cf.kind }
+                return out
+            }
+        }
+
+        // Rewritten only if they changed, so the original JSON is kept as it is.
+        if attachments != ((try? Self.fromJson(raw))?.attachments ?? []) {
+            if attachments.isEmpty {
+                dict.removeValue(forKey: "attachments")
+            } else {
+                dict["attachments"] = attachments.map { ["name": $0.name, "type": $0.type, "size": $0.size, "data": $0.data] as [String: Any] }
+            }
         }
 
         let out = try JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys])

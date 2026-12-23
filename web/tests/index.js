@@ -11,3 +11,4 @@ import './generator.test.js';
 import './strength.test.js';
 import './breach.test.js';
 import './onboarding.test.js';
+import './fieldkinds.test.js';
