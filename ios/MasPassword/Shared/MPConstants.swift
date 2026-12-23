@@ -7,7 +7,7 @@ enum MPConstants {
     static let defaultServerUrl = "https://opensesamo.com"
     static let callbackScheme = "sesamo"
     static let callbackUrl = "sesamo://auth/callback"
-    static let appVersion = "0.23.1"
+    static let appVersion = "0.23.2"
 
     static let appGroupId = "group.com.maspassword.shared"
     static let keychainService = "com.maspassword.account"
