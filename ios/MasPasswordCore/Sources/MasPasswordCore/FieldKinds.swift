@@ -94,11 +94,17 @@ public struct FieldKind: Identifiable, Hashable, Sendable {
     /// Text and password are what a field without a kind already is.
     public var isPlain: Bool { id == "text" || id == "password" }
 
+    /// Everything but the basic kinds can also be the type of an item, whose
+    /// first field is then of that kind.
+    public var isItemType: Bool { group != .basic }
+    public static let itemTypes: [FieldKind] = all.filter(\.isItemType)
+    public static func itemType(_ type: String) -> FieldKind? { with(id: type).flatMap { $0.isItemType ? $0 : nil } }
+
     /// Kinds matching every word of the query, in any language.
-    public static func search(_ query: String) -> [FieldKind] {
+    public static func search(_ query: String, in kinds: [FieldKind] = all) -> [FieldKind] {
         let words = fold(query).split(whereSeparator: \.isWhitespace)
-        if words.isEmpty { return all.filter(\.common) }
-        return all.filter { k in
+        if words.isEmpty { return kinds.filter(\.common) }
+        return kinds.filter { k in
             let hay = fold([k.id, k.es, k.en, k.keywords].joined(separator: " "))
             return words.allSatisfy { hay.contains($0) }
         }

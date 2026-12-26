@@ -170,9 +170,32 @@ func TestKindsAreTheSharedList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var shared struct{ Kinds []string }
+	var shared struct{ Kinds, ItemTypes []string }
 	if err := json.Unmarshal(raw, &shared); err != nil || !slices.Equal(shared.Kinds, Kinds) {
 		t.Fatalf("kinds differ (%v):\n%v\n%v", err, shared.Kinds, Kinds)
+	}
+	if want := append([]string{"login", "card", "identity", "note"}, shared.ItemTypes...); !slices.Equal(want, ItemTypes) {
+		t.Fatalf("item types differ:\n%v\n%v", want, ItemTypes)
+	}
+}
+
+func TestItemOfAKind(t *testing.T) {
+	title := "Atlassian"
+	data, err := newData(Change{Type: "api_token", Title: &title, Fields: map[string]string{"url": "https://a.example"},
+		CustomFields: &[]CustomField{{Label: "Key", Value: "x", Hidden: true, Kind: "api_token"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := item(t, string(raw))
+	if it.Type() != "api_token" || it.str("url") != "https://a.example" || it.customFields()[0].Value != "x" {
+		t.Fatalf("got %v", data)
+	}
+	if _, err := newData(Change{Type: "email", Title: &title}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a basic kind is not a type: %v", err)
 	}
 }
 

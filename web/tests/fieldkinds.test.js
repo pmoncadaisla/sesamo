@@ -1,13 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { KINDS, GROUPS, kindOf, searchKinds, detectKind, parseParts, formatParts, summarize } from '../fieldkinds.js';
+import { KINDS, ITEM_KINDS, GROUPS, itemKind, kindOf, searchKinds, detectKind, parseParts, formatParts, summarize } from '../fieldkinds.js';
 import { ICON_NAMES } from '../icons.js';
 
 const shared = JSON.parse(readFileSync(new URL('../../testdata/field-kinds.json', import.meta.url), 'utf8'));
 
 test('the kinds are the shared list, each with a group, an icon and a name', () => {
   assert.deepEqual(KINDS.map((k) => k.id), shared.kinds);
+  assert.deepEqual(ITEM_KINDS.map((k) => k.id), shared.itemTypes);
+  assert.equal(itemKind('api_token').id, 'api_token');
+  assert.equal(itemKind('login') || itemKind('email') || itemKind(undefined), undefined);
   for (const k of KINDS) {
     assert.ok(GROUPS[k.group], k.id);
     assert.ok(ICON_NAMES.includes(k.icon), `${k.id}: icon ${k.icon}`);
@@ -31,6 +34,7 @@ test('the picker starts short and finds the rest by any language or accent', () 
   assert.ok(searchKinds('contrasena').some((k) => k.id === 'password'));
   assert.ok(searchKinds('amazon').some((k) => k.id === 'aws_credentials'));
   assert.deepEqual(searchKinds('zzz'), []);
+  assert.deepEqual(searchKinds('correo', ITEM_KINDS), []);
 });
 
 test('parts survive a round trip, in the native format', () => {

@@ -82,8 +82,8 @@ public struct PasskeyInfo: Equatable, Hashable, Sendable, Codable {
 }
 
 /// The decrypted item JSON, matching `saveItem` in `web/app.js`.
-/// Supports read AND write across all four Sésamo types (`login`, `card`,
-/// `note`, `identity`). `toJson()` starts from the original `raw` JSON object
+/// Supports read AND write across every Sésamo type: `login`, `card`, `note`,
+/// `identity` and the kinds in `FieldKind.itemTypes`. `toJson()` starts from the original `raw` JSON object
 /// (when present) so unknown fields and embedded passkey private JWKs survive
 /// edits untouched.
 public struct ItemData: Equatable, Sendable {
@@ -152,7 +152,8 @@ public struct ItemData: Equatable, Sendable {
     public static let typeCard = "card"
     public static let typeNote = "note"
     public static let typeIdentity = "identity"
-    public static let knownTypes: Set<String> = [typeLogin, typeCard, typeNote, typeIdentity]
+    public static let typeApiKey = "api_token"
+    public static let knownTypes: Set<String> = Set([typeLogin, typeCard, typeNote, typeIdentity] + FieldKind.itemTypes.map(\.id))
 
     public enum ItemError: Error, Equatable {
         case notJsonObject
@@ -274,8 +275,10 @@ public struct ItemData: Equatable, Sendable {
             dict["id_phone"] = idPhone
             dict["id_address"] = idAddress
             dict["id_company"] = idCompany
-        default:
+        case Self.typeNote:
             break
+        default:
+            dict["url"] = url
         }
 
         let cleanFields = customFields.filter { !$0.label.isEmpty || !$0.value.isEmpty }

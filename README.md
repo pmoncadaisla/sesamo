@@ -39,6 +39,8 @@ This starts PostgreSQL and the server and applies the migrations.
 - **Teams and shared vaults:** each vault key is encrypted separately for every member with their RSA key.
 - **Several accounts at once** in the native apps and the extension, on the same server or on different ones.
 - **Autofill** in Chrome, Edge, macOS, iOS and Android.
+- **Item types:** login, API key, card, secure note and identity, plus every kind of field that makes sense on its own: SSH keys, cloud credentials, certificates, connection strings, Wi-Fi networks... Android and the extension show these and keep their type, but cannot create them yet.
+- **Fill in from a screenshot (macOS and iOS):** paste, drop or choose a picture of the page with the key and Sésamo fills in the type, the title, the website and the fields. It is read on the device with Apple's text recognition and is not kept. Each value is shown next to its piece of the picture to compare them, with a warning when the picture cuts it off.
 - **Typed fields:** 26 kinds of custom field, including files, images, JSON, SSH keys, GCP service accounts and AWS credentials. The web, macOS and iOS editors have a searchable picker and suggest a kind when you paste something they recognise. Android keeps and shows the kinds but cannot choose them yet.
 - **Integrations:** CLI, REST API and MCP server with keys that only open the vaults you choose.
 - **Item versions:** history, and conflict detection when two clients edit the same item.

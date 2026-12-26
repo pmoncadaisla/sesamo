@@ -16,6 +16,38 @@ extension L10n {
     }
 }
 
+/// What to look at when a value was read from a screenshot.
+struct ScreenshotCheck {
+    /// The part of the picture with the value.
+    let image: CGImage?
+    /// The picture ends before the value does.
+    let isCut: Bool
+}
+
+/// The piece of the screenshot a value comes from, to compare them.
+struct ScreenshotCheckRow: View {
+    let check: ScreenshotCheck
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let image = check.image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: 420, maxHeight: 44, alignment: .leading)
+                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                    .accessibilityHidden(true)
+            }
+            Label(check.isCut
+                    ? L10n.s("La captura corta este valor. Pega aquí el valor completo.", "The screenshot cuts this value off. Paste the whole value here.")
+                    : L10n.s("Compáralo con la captura: 0 y O, o l, I y 1, se confunden.", "Compare it with the screenshot: 0 and O, or l, I and 1, are easy to mix up."),
+                  systemImage: check.isCut ? "exclamationmark.triangle.fill" : "text.viewfinder")
+                .font(.caption)
+                .foregroundStyle(check.isCut ? SesamoTheme.danger : .secondary)
+        }
+    }
+}
+
 /// A custom field while it is being edited.
 struct EditableField: Identifiable {
     let id = UUID()
@@ -26,6 +58,9 @@ struct EditableField: Identifiable {
     var parts: [String: String]?
     var attachment: Attachment?
     var suggestionDismissed = false
+    var check: ScreenshotCheck?
+    /// Shown while editing even if it is stored as hidden.
+    var revealed = false
 
     init(kind: FieldKind, label: String = "", value: String = "", attachment: Attachment? = nil) {
         self.kind = kind
@@ -114,18 +149,22 @@ struct EditableField: Identifiable {
 
 /// Short list of the usual kinds with a search box over all of them.
 struct KindPicker: View {
+    /// Kinds to choose from. The short list first makes no sense for a part of them.
+    var kinds = FieldKind.all
     let onPick: (FieldKind) -> Void
     @State private var query = ""
     @State private var showAll = false
     @FocusState private var searching: Bool
 
     var body: some View {
-        let grouped = showAll || !query.trimmingCharacters(in: .whitespaces).isEmpty
-        let kinds = showAll && query.isEmpty ? FieldKind.all : FieldKind.search(query)
+        let searchingFor = query.trimmingCharacters(in: .whitespaces)
+        let everything = showAll || kinds.count < FieldKind.all.count
+        let grouped = everything || !searchingFor.isEmpty
+        let kinds = everything && searchingFor.isEmpty ? self.kinds : FieldKind.search(query, in: self.kinds)
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField(L10n.s("Buscar tipo de campo", "Search field types"), text: $query)
+                TextField(L10n.s("Buscar tipo", "Search types"), text: $query)
                     .textFieldStyle(.plain)
                     .autocorrectionDisabled()
                     .focused($searching)
@@ -193,6 +232,7 @@ struct KindPicker: View {
 
 /// Button that opens the picker next to it, or as a sheet on the iPhone.
 struct KindPickerButton<Content: View>: View {
+    var kinds = FieldKind.all
     let onPick: (FieldKind) -> Void
     @ViewBuilder let label: () -> Content
     @State private var open = false
@@ -200,7 +240,7 @@ struct KindPickerButton<Content: View>: View {
     var body: some View {
         Button { open = true } label: { label() }
             .popover(isPresented: $open, arrowEdge: .bottom) {
-                KindPicker { kind in
+                KindPicker(kinds: kinds) { kind in
                     open = false
                     onPick(kind)
                 }
@@ -237,9 +277,10 @@ struct CustomFieldRow: View {
     let onError: (String) -> Void
 
     @State private var importing = false
+    @FocusState private var writing: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 KindPickerButton(onPick: change) {
                     HStack(spacing: 4) {
@@ -250,26 +291,74 @@ struct CustomFieldRow: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                TextField(L10n.s("Etiqueta", "Label"), text: $field.label)
-                    .labelsHidden()
-                if !field.kind.isFile {
-                    Button { field.hidden.toggle() } label: { Image(systemName: field.hidden ? "eye.slash" : "eye") }
-                        .buttonStyle(.borderless)
-                        .help(L10n.s("Ocultar valor", "Hide value"))
-                        .accessibilityLabel(L10n.s("Ocultar valor", "Hide value"))
-                        .accessibilityAddTraits(field.hidden ? .isSelected : [])
-                }
+                Spacer()
                 Button(role: .destructive, action: onRemove) { Image(systemName: "minus.circle.fill") }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel(L10n.s("Eliminar", "Delete"))
+                    .help(L10n.s("Quitar el campo", "Remove the field"))
+                    .accessibilityLabel(L10n.s("Quitar el campo", "Remove the field"))
+            }
+            labelled(L10n.s("Nombre", "Name")) {
+                TextField("", text: $field.label, prompt: Text(namePrompt))
+                    .modifier(BoxedInput())
+                    .accessibilityLabel(L10n.s("Nombre del campo", "Field name"))
             }
             content
+            if let check = field.check, isVisible { ScreenshotCheckRow(check: check) }
+            if !field.kind.isFile {
+                Toggle(L10n.s("Ocultar el valor en la ficha", "Hide the value in the item"), isOn: $field.hidden)
+                    .font(.callout)
+                    #if os(macOS)
+                    .toggleStyle(.checkbox)
+                    #endif
+            }
             if let kind = field.suggestion {
                 SuggestionRow(name: L10n.kindName(kind), onAccept: { change(kind) }, onDismiss: { field.suggestionDismissed = true })
             }
         }
+        .padding(.vertical, 4)
         .fileImporter(isPresented: $importing, allowedContentTypes: field.kind.id == "image" ? [.image] : [.item]) { result in
             if case .success(let url) = result { load(url) }
+        }
+    }
+
+    private var isVisible: Bool { !field.hidden || field.revealed }
+
+    private var namePrompt: String {
+        field.kind.isPlain ? L10n.s("p. ej. ID de la organización", "e.g. Organization ID") : L10n.kindName(field.kind)
+    }
+
+    private func labelled<Input: View>(_ title: String, @ViewBuilder input: () -> Input) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            input()
+        }
+    }
+
+    private var revealButton: some View {
+        Button { field.revealed.toggle() } label: {
+            Image(systemName: field.revealed ? "eye.slash" : "eye").frame(width: 20)
+        }
+        .buttonStyle(.borderless)
+        .help(field.revealed ? L10n.s("Tapar", "Conceal") : L10n.s("Ver", "Show"))
+        .accessibilityLabel(field.revealed ? L10n.s("Tapar el valor", "Conceal the value") : L10n.s("Ver el valor", "Show the value"))
+    }
+
+    @ViewBuilder
+    private func lineInput(_ title: String, prompt: String, secret: Bool, text: Binding<String>) -> some View {
+        labelled(title) {
+            HStack(spacing: 6) {
+                Group {
+                    if secret && !field.revealed {
+                        SecureField("", text: text, prompt: Text(prompt))
+                    } else {
+                        TextField("", text: text, prompt: Text(prompt))
+                    }
+                }
+                .modifier(CodeInput())
+                .modifier(BoxedInput())
+                .accessibilityLabel(title)
+                if secret { revealButton }
+            }
         }
     }
 
@@ -292,7 +381,7 @@ struct CustomFieldRow: View {
             }
         } else if field.parts != nil {
             ForEach(field.kind.parts, id: \.name) { part in
-                TextField(part.label, text: Binding(
+                lineInput(part.label, prompt: "", secret: field.hidden && part.secret, text: Binding(
                     get: { field.parts?[part.name] ?? "" },
                     set: { text in
                         // The whole credential pasted into one part fills them all.
@@ -300,18 +389,38 @@ struct CustomFieldRow: View {
                         else { field.parts?[part.name] = text.trimmingCharacters(in: .whitespacesAndNewlines) }
                     }
                 ))
-                .modifier(CodeInput())
             }
             loadButton
         } else if field.kind.multiline || !field.kind.parts.isEmpty || field.value.contains(where: \.isNewline) {
-            TextEditor(text: $field.value)
-                .modifier(CodeInput())
-                .frame(minHeight: 90, maxHeight: 220)
+            labelled(L10n.s("Valor", "Value")) {
+                HStack(alignment: .top, spacing: 6) {
+                    // There is no secure editor of several lines: the text is
+                    // covered as soon as the cursor leaves it.
+                    if field.hidden && !field.revealed && !writing && !field.value.isEmpty {
+                        Button { field.revealed = true } label: {
+                            Text(String(repeating: "•", count: 12) + "  " + L10n.s("\(field.value.count) caracteres", "\(field.value.count) characters"))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(8)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
+                        .accessibilityLabel(L10n.s("Ver el valor", "Show the value"))
+                    } else {
+                        TextEditor(text: $field.value)
+                            .modifier(CodeInput())
+                            .focused($writing)
+                            .frame(minHeight: 90, maxHeight: 220)
+                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
+                            .accessibilityLabel(L10n.s("Valor", "Value"))
+                    }
+                    if field.hidden { revealButton }
+                }
+            }
             loadButton
         } else {
-            TextField(L10n.s("Valor", "Value"), text: $field.value)
-                .labelsHidden()
-                .autocorrectionDisabled()
+            lineInput(L10n.s("Valor", "Value"), prompt: L10n.s("Escribe o pega el valor", "Type or paste the value"), secret: field.hidden, text: $field.value)
         }
     }
 
@@ -342,6 +451,17 @@ struct CustomFieldRow: View {
         } catch {
             onError((error as? LocalizedError)?.errorDescription ?? "\(error)")
         }
+    }
+}
+
+/// A box around the input: in a grouped form on the Mac an empty text field
+/// cannot be told from the background.
+struct BoxedInput: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .multilineTextAlignment(.leading)
     }
 }
 

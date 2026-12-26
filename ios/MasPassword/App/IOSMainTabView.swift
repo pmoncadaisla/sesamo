@@ -133,9 +133,13 @@ struct IOSMainTabView: View {
                         filterChip(L10n.s("Todo", "All"), target: .all)
                         filterChip("★ " + L10n.s("Favoritos", "Favorites"), target: .favorites)
                         filterChip(L10n.s("Logins", "Logins"), target: .type("login"))
+                        filterChip(L10n.s("Claves de API", "API keys"), target: .type(ItemData.typeApiKey))
                         filterChip(L10n.s("Tarjetas", "Cards"), target: .type("card"))
                         filterChip(L10n.s("Notas", "Notes"), target: .type("note"))
                         filterChip(L10n.s("Identidad", "Identity"), target: .type("identity"))
+                        ForEach(FieldKind.itemTypes.filter { kind in kind.id != ItemData.typeApiKey && appState.visibleItems.contains { $0.data.type == kind.id } }) { kind in
+                            filterChip(L10n.kindName(kind), target: .type(kind.id))
+                        }
                         filterChip("Passkeys", target: .passkeys)
                     }
                     .padding(.vertical, 2)

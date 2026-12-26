@@ -18,6 +18,25 @@ var Kinds = []string{
 	"iban", "wifi", "seed_phrase",
 }
 
+// basicKinds are too plain to be the type of an item.
+var basicKinds = []string{"text", "password", "multiline", "url", "email", "phone", "date"}
+
+// ItemTypes are the types an item can have: the four with fields of their own
+// and every kind that is not basic. An item of one of these keeps its data in
+// custom fields, the first of them of that kind.
+var ItemTypes = itemTypes()
+
+func itemTypes() []string {
+	types := []string{"login", "card", "identity", "note"}
+	for _, kind := range Kinds {
+		if !slices.Contains(basicKinds, kind) {
+			types = append(types, kind)
+			typeFields[kind] = []string{"url", "notes"}
+		}
+	}
+	return types
+}
+
 // Limits of the apps for the files of an item.
 const (
 	maxFileBytes = 2 << 20

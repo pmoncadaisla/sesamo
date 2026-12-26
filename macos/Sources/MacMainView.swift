@@ -1,15 +1,21 @@
 import SwiftUI
 import MasPasswordCore
 
+/// How the form for a new item starts.
+enum NewItemRequest: String, Identifiable {
+    case blank, screenshot
+    var id: String { rawValue }
+}
+
 /// 3-column native macOS vault browser (sidebar / item list / detail inspector).
 struct MacMainView: View {
     @EnvironmentObject private var appState: AppState
-    @Binding var triggerNewItem: Bool
+    @Binding var triggerNewItem: NewItemRequest?
 
     @State private var sidebarSelection: SidebarFilter? = .all
     @State private var selectedItemId: String?
     @State private var searchQuery = ""
-    @State private var showNewItem = false
+    @State private var newItem: NewItemRequest?
     @State private var newSpace: NewSpace?
     @State private var vaultToDelete: UnlockedVault?
 
@@ -32,8 +38,13 @@ struct MacMainView: View {
                 if appState.syncing {
                     ProgressView().controlSize(.small)
                 }
-                Button { showNewItem = true } label: {
+                Menu {
+                    Button(L10n.s("Nuevo elemento", "New item")) { newItem = .blank }
+                    Button(L10n.s("Desde la captura copiada", "From the copied screenshot")) { newItem = .screenshot }
+                } label: {
                     Image(systemName: "plus")
+                } primaryAction: {
+                    newItem = .blank
                 }
                 .help(L10n.s("Nuevo elemento (⌘N)", "New item (⌘N)"))
 
@@ -49,18 +60,19 @@ struct MacMainView: View {
                 .help(L10n.s("Bloquear (⌘L)", "Lock (⌘L)"))
             }
         }
+        .onAppear { ScreenshotReader.prepare() }
         .onChange(of: triggerNewItem) { fired in
-            if fired {
-                showNewItem = true
-                triggerNewItem = false
+            if let fired {
+                newItem = fired
+                triggerNewItem = nil
             }
         }
-        .sheet(isPresented: $showNewItem) {
+        .sheet(item: $newItem) { request in
             let defaultVault: String? = {
                 if case .vault(let id) = activeFilter { return id }
                 return nil
             }()
-            ItemEditorView(existing: nil, defaultVaultId: defaultVault) { saved in
+            ItemEditorView(existing: nil, defaultVaultId: defaultVault, fromClipboard: request == .screenshot) { saved in
                 if activeFilter == .generator || activeFilter == .audit {
                     sidebarSelection = .all
                 }
@@ -107,9 +119,14 @@ struct MacMainView: View {
             }
             Section(L10n.s("Categorías", "Categories")) {
                 sidebarRow(L10n.s("Inicios de sesión", "Logins"), icon: "key.fill", count: countType("login"), tag: .type("login"))
+                sidebarRow(L10n.s("Claves de API", "API keys"), icon: SesamoTheme.iconName(for: ItemData.typeApiKey), count: countType(ItemData.typeApiKey), tag: .type(ItemData.typeApiKey))
                 sidebarRow(L10n.s("Tarjetas", "Cards"), icon: "creditcard.fill", count: countType("card"), tag: .type("card"))
                 sidebarRow(L10n.s("Notas seguras", "Secure notes"), icon: "note.text", count: countType("note"), tag: .type("note"))
                 sidebarRow(L10n.s("Identidades", "Identities"), icon: "person.text.rectangle.fill", count: countType("identity"), tag: .type("identity"))
+                // The rest of the types, only those in use.
+                ForEach(FieldKind.itemTypes.filter { $0.id != ItemData.typeApiKey && (countType($0.id) > 0 || sidebarSelection == .type($0.id)) }) { kind in
+                    sidebarRow(L10n.kindName(kind), icon: kind.icon, count: countType(kind.id), tag: .type(kind.id))
+                }
                 sidebarRow("Passkeys", icon: "person.badge.key.fill", count: allItems.filter { $0.data.hasPasskey }.count, tag: .passkeys)
             }
             Section(L10n.s("Herramientas", "Tools")) {

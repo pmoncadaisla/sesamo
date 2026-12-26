@@ -21,6 +21,7 @@ import com.maspassword.app.App
 import com.maspassword.app.Bg
 import com.maspassword.app.R
 import com.maspassword.app.Session
+import com.maspassword.core.ItemData
 import com.maspassword.core.PasswordStrength
 import com.maspassword.core.Totp
 
@@ -218,6 +219,8 @@ class ItemDetailActivity : AppCompatActivity() {
         "card" -> getString(R.string.type_card)
         "note" -> getString(R.string.type_note)
         "identity" -> getString(R.string.type_identity)
+        ItemData.TYPE_API_KEY -> getString(R.string.type_api_key)
+        in ItemData.KIND_TYPES -> getString(R.string.type_other)
         else -> getString(R.string.type_login)
     }
 

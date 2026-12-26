@@ -13,6 +13,7 @@ import (
 )
 
 // Fields each item type stores, in display order. Same names as web/app.js.
+// kinds.go adds the types that are kinds of field.
 var typeFields = map[string][]string{
 	"login":    {"username", "password", "url", "totp_secret", "notes"},
 	"card":     {"card_holder", "card_number", "card_brand", "card_exp", "card_cvv", "card_pin", "notes"},
@@ -98,7 +99,7 @@ func (it *Item) str(name string) string {
 // Title returns the item title.
 func (it *Item) Title() string { return it.str("title") }
 
-// Type returns login, card, identity or note.
+// Type returns one of ItemTypes.
 func (it *Item) Type() string {
 	if t := it.str("type"); typeFields[t] != nil {
 		return t
@@ -294,7 +295,7 @@ func newData(ch Change) (map[string]any, error) {
 		ch.Type = "login"
 	}
 	if typeFields[ch.Type] == nil {
-		return nil, fmt.Errorf("%w: unknown item type %q (login, card, identity, note)", ErrInvalid, ch.Type)
+		return nil, fmt.Errorf("%w: unknown item type %q (%s)", ErrInvalid, ch.Type, strings.Join(ItemTypes, ", "))
 	}
 	if ch.Title == nil {
 		return nil, fmt.Errorf("%w: title is required", ErrInvalid)

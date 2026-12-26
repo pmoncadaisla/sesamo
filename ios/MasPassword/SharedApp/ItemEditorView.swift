@@ -1,13 +1,16 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import MasPasswordCore
 
-/// Create / edit sheet for all four item types, shared between iOS and macOS.
+/// Create / edit sheet for every item type, shared between iOS and macOS.
 struct ItemEditorView: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
 
     let existing: DecryptedItem?
     let defaultVaultId: String?
+    /// Start by reading the image in the clipboard.
+    var fromClipboard = false
     var onSaved: ((DecryptedItem) -> Void)? = nil
 
     @State private var vaultId: String = ""
@@ -35,6 +38,9 @@ struct ItemEditorView: View {
     @State private var customFields: [EditableField] = []
     @State private var looseAttachments: [Attachment] = []
     @State private var pasted: Pasted?
+    @State private var passwordCheck: ScreenshotCheck?
+    @State private var reading = false
+    @State private var screenshotError: String?
     @State private var saving = false
     @State private var errorMessage: String?
 
@@ -42,13 +48,9 @@ struct ItemEditorView: View {
         NavigationStack {
             Form {
                 if existing == nil {
-                    Picker(L10n.s("Tipo", "Type"), selection: $type) {
-                        Text(L10n.typeName("login")).tag(ItemData.typeLogin)
-                        Text(L10n.typeName("card")).tag(ItemData.typeCard)
-                        Text(L10n.typeName("note")).tag(ItemData.typeNote)
-                        Text(L10n.typeName("identity")).tag(ItemData.typeIdentity)
-                    }
-                    .pickerStyle(.segmented)
+                    ScreenshotSection(reading: reading, error: screenshotError, onImage: fill)
+
+                    typePicker
 
                     let vaults = appState.visibleVaults
                     if !vaults.isEmpty {
@@ -94,6 +96,7 @@ struct ItemEditorView: View {
                                 .controlSize(.small)
                             }
                             PasswordStrengthBar(password: password)
+                            if let passwordCheck { ScreenshotCheckRow(check: passwordCheck) }
                         }
                         TextField(L10n.s("Sitio web (https://…)", "Website (https://…)"), text: $url)
                             #if os(iOS)
@@ -125,6 +128,16 @@ struct ItemEditorView: View {
                         TextField(L10n.s("Empresa", "Company"), text: $idCompany)
                         TextField(L10n.s("Dirección", "Address"), text: $idAddress)
                     }
+                } else if mainKind != nil {
+                    fieldsSection(L10n.s("Datos", "Details"))
+                    Section {
+                        TextField(L10n.s("Sitio web (https://…)", "Website (https://…)"), text: $url)
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            .keyboardType(.URL)
+                            #endif
+                            .autocorrectionDisabled()
+                    }
                 }
 
                 Section(L10n.s("Notas", "Notes")) {
@@ -143,17 +156,7 @@ struct ItemEditorView: View {
                         #endif
                 }
 
-                Section(L10n.s("Campos personalizados", "Custom fields")) {
-                    ForEach($customFields) { $field in
-                        let id = field.id
-                        CustomFieldRow(field: $field, canAddFile: canAddFile,
-                                       onRemove: { customFields.removeAll { $0.id == id } },
-                                       onError: { errorMessage = $0 })
-                    }
-                    KindPickerButton(onPick: { customFields.append(EditableField(kind: $0)) }) {
-                        Label(L10n.s("Añadir campo", "Add field"), systemImage: "plus.circle")
-                    }
-                }
+                if mainKind == nil { fieldsSection(L10n.s("Campos personalizados", "Custom fields")) }
 
                 if let errorMessage {
                     Section {
@@ -179,9 +182,137 @@ struct ItemEditorView: View {
         }
         .tint(SesamoTheme.accent)
         #if os(macOS)
-        .frame(minWidth: 480, minHeight: 540)
+        .frame(minWidth: 600, minHeight: 620)
         #endif
-        .onAppear { populate() }
+        .onDrop(of: existing == nil ? [.image] : [], isTargeted: nil) { providers in
+            guard let provider = providers.first else { return false }
+            _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                Task { @MainActor in fill(from: data ?? Data()) }
+            }
+            return true
+        }
+        .onAppear {
+            populate()
+            if fromClipboard { fill(from: ScreenshotReader.clipboardImage()) }
+        }
+    }
+
+    // MARK: Type
+
+    private static let mainTypes = [ItemData.typeLogin, ItemData.typeApiKey, ItemData.typeCard, ItemData.typeNote, ItemData.typeIdentity]
+
+    /// The kind the item is of, when it is not one of the types with a form of their own.
+    private var mainKind: FieldKind? { FieldKind.itemType(type) }
+
+    private var typePicker: some View {
+        #if os(macOS)
+        VStack(alignment: .leading, spacing: 8) {
+            Picker(L10n.s("Tipo", "Type"), selection: Binding(get: { type }, set: changeType)) {
+                ForEach(Self.mainTypes, id: \.self) { Text(L10n.shortTypeName($0)).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            HStack {
+                Spacer()
+                moreTypes
+            }
+        }
+        #else
+        LabeledContent(L10n.s("Tipo", "Type")) {
+            Menu {
+                Picker(L10n.s("Tipo", "Type"), selection: Binding(get: { type }, set: changeType)) {
+                    ForEach(Self.mainTypes, id: \.self) { Label(L10n.typeName($0), systemImage: SesamoTheme.iconName(for: $0)).tag($0) }
+                }
+                ForEach(FieldKind.Group.allCases, id: \.self) { group in
+                    let kinds = FieldKind.itemTypes.filter { $0.group == group && $0.id != ItemData.typeApiKey }
+                    if !kinds.isEmpty {
+                        Menu(L10n.groupName(group)) {
+                            ForEach(kinds) { kind in Button { changeType(kind.id) } label: { Label(L10n.kindName(kind), systemImage: kind.icon) } }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(L10n.typeName(type))
+                    Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                }
+            }
+        }
+        #endif
+    }
+
+    private var moreTypes: some View {
+        let other = Self.mainTypes.contains(type) ? nil : mainKind
+        return KindPickerButton(kinds: FieldKind.itemTypes.filter { $0.id != ItemData.typeApiKey }, onPick: { changeType($0.id) }) {
+            HStack(spacing: 4) {
+                Label(other.map(L10n.kindName) ?? L10n.s("Otros tipos", "Other types"), systemImage: other?.icon ?? "ellipsis.circle")
+                Image(systemName: "chevron.down").font(.caption2)
+            }
+        }
+        .buttonStyle(.bordered)
+        .tint(other == nil ? nil : SesamoTheme.accent)
+    }
+
+    /// An item of a kind starts with a field of it. Changing the type takes that
+    /// field along, or away if nothing was written in it.
+    private func changeType(_ next: String) {
+        let main = mainKind.flatMap { kind in customFields.firstIndex { $0.kind == kind } }
+        if let main, customFields[main].currentValue.isEmpty, customFields[main].attachment == nil, customFields[main].label.isEmpty { customFields.remove(at: main) }
+        type = next
+        if let kind = mainKind, !customFields.contains(where: { $0.kind == kind }) { customFields.insert(EditableField(kind: kind), at: 0) }
+    }
+
+    private func fieldsSection(_ title: String) -> some View {
+        Section(title) {
+            ForEach($customFields) { $field in
+                let id = field.id
+                CustomFieldRow(field: $field, canAddFile: canAddFile,
+                               onRemove: { customFields.removeAll { $0.id == id } },
+                               onError: { errorMessage = $0 })
+            }
+            KindPickerButton(onPick: { customFields.append(EditableField(kind: $0)) }) {
+                Label(L10n.s("Añadir campo", "Add field"), systemImage: "plus.circle")
+            }
+        }
+    }
+
+    // MARK: Screenshot
+
+    private func fill(from data: Data?) {
+        screenshotError = nil
+        guard let data else {
+            screenshotError = ScreenshotReader.Failure.noImageInClipboard.localizedDescription
+            return
+        }
+        reading = true
+        Task {
+            defer { reading = false }
+            do { apply(try await ScreenshotReader.read(data)) } catch { screenshotError = error.localizedDescription }
+        }
+    }
+
+    /// What the person already wrote stays.
+    private func apply(_ result: ScreenshotReader.Result) {
+        let draft = result.draft
+        changeType(draft.type)
+        customFields.removeAll { $0.currentValue.isEmpty && $0.attachment == nil && $0.label.isEmpty }
+        if title.isEmpty, !draft.site.isEmpty { title = draft.type == ItemData.typeLogin ? draft.site : "\(draft.site) · \(L10n.typeName(draft.type))" }
+        if url.isEmpty { url = draft.url }
+        for found in draft.fields {
+            switch found.role {
+            case .username where username.isEmpty:
+                username = found.value
+            case .password where password.isEmpty:
+                password = found.value
+                passwordCheck = result.check(for: found)
+            default:
+                var field = EditableField(kind: FieldKind.with(id: found.kind) ?? .text, label: found.label, value: found.value)
+                field.check = result.check(for: found)
+                field.revealed = true
+                customFields.append(field)
+            }
+        }
+        // A type without a form for the address keeps it as a field.
+        if draft.type == ItemData.typeNote, !draft.url.isEmpty { customFields.append(EditableField(kind: FieldKind.with(id: "url") ?? .text, label: L10n.s("Sitio web", "Website"), value: draft.url)) }
     }
 
     /// Something recognisable pasted into the notes. Without a kind it is a

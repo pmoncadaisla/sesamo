@@ -53,6 +53,17 @@ class ItemDataTest {
     }
 
     @Test
+    fun `the kinds of field that are item types are the shared list and survive an edit`() {
+        val shared = org.json.JSONObject(java.io.File("../../testdata/field-kinds.json").readText()).getJSONArray("itemTypes")
+        assertEquals((0 until shared.length()).map { shared.getString(it) }, ItemData.KIND_TYPES)
+        val json = """{"type":"api_token","title":"A","url":"https://a.example","customFields":[{"label":"Key","value":"x","hidden":true,"kind":"api_token"}]}"""
+        val back = ItemData.fromJson(ItemData.fromJson(json).copy(title = "B").toJson())
+        assertEquals("api_token", back.type)
+        assertEquals("https://a.example", back.url)
+        assertEquals("api_token", back.customFields.single().kind)
+    }
+
+    @Test
     fun `json nulls are treated as absent, not the string null`() {
         val d = ItemData.fromJson("""{"title":null,"username":null,"tags":null,"favorite":null}""")
         assertEquals("", d.title)

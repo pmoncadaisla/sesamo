@@ -149,7 +149,16 @@ data class ItemData(
         const val TYPE_CARD = "card"
         const val TYPE_NOTE = "note"
         const val TYPE_IDENTITY = "identity"
-        val KNOWN_TYPES = setOf(TYPE_LOGIN, TYPE_CARD, TYPE_NOTE, TYPE_IDENTITY)
+        const val TYPE_API_KEY = "api_token"
+
+        /** Types whose data is in custom fields, the first of that kind (testdata/field-kinds.json). */
+        val KIND_TYPES = listOf(
+            "file", "image", "json", "env", "certificate",
+            "gcp_service_account", "aws_credentials", "azure_credentials", "kubeconfig",
+            TYPE_API_KEY, "ssh_private_key", "ssh_public_key", "private_key", "pgp_key", "jwt", "connection_string",
+            "iban", "wifi", "seed_phrase",
+        )
+        val KNOWN_TYPES = setOf(TYPE_LOGIN, TYPE_CARD, TYPE_NOTE, TYPE_IDENTITY) + KIND_TYPES
 
         fun fromJson(json: String): ItemData {
             val o = try {

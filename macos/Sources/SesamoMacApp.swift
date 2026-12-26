@@ -4,7 +4,7 @@ import AppKit
 @main
 struct SesamoMacApp: App {
     @StateObject private var appState = AppState()
-    @State private var triggerNewItem = false
+    @State private var triggerNewItem: NewItemRequest?
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
@@ -18,9 +18,14 @@ struct SesamoMacApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button(L10n.s("Nuevo elemento", "New item")) {
-                    triggerNewItem = true
+                    triggerNewItem = .blank
                 }
                 .keyboardShortcut("n", modifiers: .command)
+                .disabled(appState.phase != .unlocked)
+                Button(L10n.s("Nuevo desde la captura copiada", "New from the copied screenshot")) {
+                    triggerNewItem = .screenshot
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(appState.phase != .unlocked)
             }
             CommandMenu(L10n.s("Bóveda", "Vault")) {
@@ -102,7 +107,7 @@ private struct AccountCommands: View {
 
 struct MacRootView: View {
     @EnvironmentObject private var appState: AppState
-    @Binding var triggerNewItem: Bool
+    @Binding var triggerNewItem: NewItemRequest?
 
     var body: some View {
         let _ = appState.revision

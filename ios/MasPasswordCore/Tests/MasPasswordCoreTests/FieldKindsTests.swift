@@ -5,6 +5,7 @@ final class FieldKindsTests: XCTestCase {
     private struct Shared: Decodable {
         struct Sample: Decodable { let kind: String?; let value: [String] }
         let kinds: [String]
+        let itemTypes: [String]
         let detect: [Sample]
     }
 
@@ -20,6 +21,7 @@ final class FieldKindsTests: XCTestCase {
 
     func testKindsAreTheSharedList() throws {
         XCTAssertEqual(FieldKind.all.map(\.id), try shared().kinds)
+        XCTAssertEqual(FieldKind.itemTypes.map(\.id), try shared().itemTypes)
     }
 
     func testDetectsTheSharedSamples() throws {

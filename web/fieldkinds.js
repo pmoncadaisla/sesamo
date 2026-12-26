@@ -55,6 +55,17 @@ export const KINDS = [
 
 const BY_ID = new Map(KINDS.map((k) => [k.id, k]));
 
+/**
+ * Everything but the basic kinds can also be the type of an item, whose first
+ * field is then of that kind.
+ */
+export const ITEM_KINDS = KINDS.filter((k) => k.group !== 'basic');
+
+/** The kind an item is of, or undefined for login, card, note and identity. */
+export function itemKind(type) {
+  return ITEM_KINDS.find((k) => k.id === type);
+}
+
 /** The kind of a stored field. Fields saved by older clients carry none. */
 export function kindOf(cf) {
   return BY_ID.get(cf && cf.kind) || BY_ID.get(cf && cf.hidden ? 'password' : 'text');
@@ -65,10 +76,10 @@ export const kindLabel = (kind, locale) => kind.label[locale] || kind.label.en;
 const fold = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
 /** Kinds matching every word of the query, in any language. */
-export function searchKinds(query) {
+export function searchKinds(query, kinds = KINDS) {
   const words = fold(query || '').split(/\s+/).filter(Boolean);
-  if (!words.length) return KINDS.filter((k) => k.common);
-  return KINDS.filter((k) => {
+  if (!words.length) return kinds.filter((k) => k.common);
+  return kinds.filter((k) => {
     const hay = fold([k.id, ...Object.values(k.label), k.keywords || '', ...Object.values(GROUPS[k.group])].join(' '));
     return words.every((w) => hay.includes(w));
   });

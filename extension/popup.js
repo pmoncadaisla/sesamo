@@ -50,6 +50,7 @@ const STRINGS = {
     'cat.card': 'Tarjetas',
     'cat.note': 'Notas',
     'cat.identity': 'Identidad',
+    'cat.other': 'Otro',
     'detail.back': 'Volver',
     'detail.fill': 'Autocompletar en la página',
     'detail.fillCard': 'Rellenar tarjeta en la página',
@@ -201,6 +202,7 @@ const STRINGS = {
     'cat.card': 'Cards',
     'cat.note': 'Notes',
     'cat.identity': 'Identity',
+    'cat.other': 'Other',
     'detail.back': 'Back',
     'detail.fill': 'Autofill on page',
     'detail.fillCard': 'Fill card on page',
@@ -812,7 +814,8 @@ $('filter-bar').addEventListener('click', e => {
 
 function itemType(d) {
   const tp = d?.type || 'login';
-  return ['login', 'card', 'note', 'identity'].includes(tp) ? tp : 'login';
+  // The other types (API key, SSH key, wifi...) keep everything in custom fields.
+  return ['login', 'card', 'note', 'identity'].includes(tp) ? tp : 'other';
 }
 
 function itemSubtitle(d) {
@@ -1201,7 +1204,7 @@ $('btn-edit-save').addEventListener('click', async () => {
   const tags = $('edit-tags').value.split(',').map(s => s.trim()).filter(Boolean);
   const data = {
     ...(editingItem?.data || {}),
-    type: editType,
+    type: editType === 'other' ? editingItem.data.type : editType,
     title,
     favorite: $('edit-fav').checked,
     notes: $('edit-notes').value,

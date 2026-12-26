@@ -29,7 +29,8 @@ enum SesamoTheme {
         case "card": return "creditcard.fill"
         case "note": return "note.text"
         case "identity": return "person.text.rectangle.fill"
-        default: return "key.fill"
+        case "api_token": return "key.horizontal.fill"
+        default: return FieldKind.itemType(type)?.icon ?? "key.fill"
         }
     }
 }
@@ -110,7 +111,7 @@ struct ItemAvatarView: View {
                 .fill(SesamoTheme.accent.opacity(0.14))
             if !data.icon.trimmingCharacters(in: .whitespaces).isEmpty {
                 Text(data.icon).font(.system(size: size * 0.52))
-            } else if data.isLogin, let host = Favicon.host(of: data.url) {
+            } else if data.isLogin || FieldKind.itemType(data.type) != nil, let host = Favicon.host(of: data.url) {
                 FaviconView(host: host, size: size) { placeholder }
             } else {
                 placeholder
