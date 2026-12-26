@@ -27,6 +27,27 @@
     "wifi",
     "seed_phrase"
   ],
+  "itemTypes": [
+    "file",
+    "image",
+    "json",
+    "env",
+    "certificate",
+    "gcp_service_account",
+    "aws_credentials",
+    "azure_credentials",
+    "kubeconfig",
+    "api_token",
+    "ssh_private_key",
+    "ssh_public_key",
+    "private_key",
+    "pgp_key",
+    "jwt",
+    "connection_string",
+    "iban",
+    "wifi",
+    "seed_phrase"
+  ],
   "detect": [
     {
       "kind": "gcp_service_account",

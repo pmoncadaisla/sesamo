@@ -116,6 +116,8 @@
     <string name="type_card">Card</string>
     <string name="type_note">Note</string>
     <string name="type_identity">Identity</string>
+    <string name="type_api_key">API key</string>
+    <string name="type_other">Other</string>
 
     <string name="biometric_title">Unlock Sésamo</string>
 

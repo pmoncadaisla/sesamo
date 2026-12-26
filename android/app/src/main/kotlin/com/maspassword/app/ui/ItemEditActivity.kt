@@ -54,7 +54,7 @@ class ItemEditActivity : AppCompatActivity() {
     private lateinit var tagsInput: EditText
     private lateinit var saveBtn: Button
 
-    private val typeKeys = listOf(ItemData.TYPE_LOGIN, ItemData.TYPE_CARD, ItemData.TYPE_NOTE, ItemData.TYPE_IDENTITY)
+    private val typeKeys = mutableListOf(ItemData.TYPE_LOGIN, ItemData.TYPE_CARD, ItemData.TYPE_NOTE, ItemData.TYPE_IDENTITY)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,12 +93,19 @@ class ItemEditActivity : AppCompatActivity() {
         tagsInput = findViewById(R.id.edit_tags)
         saveBtn = findViewById(R.id.edit_save_btn)
 
-        val typeLabels = listOf(
+        existing = intent.getStringExtra(EXTRA_ITEM_ID)?.let { app.session.findItem(it) }
+        val typeLabels = mutableListOf(
             getString(R.string.type_login),
             getString(R.string.type_card),
             getString(R.string.type_note),
             getString(R.string.type_identity),
         )
+        // The data of the other types is in custom fields, which this form does
+        // not edit: they cannot be created here, but editing one keeps its type.
+        existing?.data?.type?.takeIf { it in ItemData.KIND_TYPES }?.let {
+            typeKeys.add(it)
+            typeLabels.add(getString(if (it == ItemData.TYPE_API_KEY) R.string.type_api_key else R.string.type_other))
+        }
         typeSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, typeLabels)
         typeSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, pos: Int, id: Long) =
@@ -114,7 +121,6 @@ class ItemEditActivity : AppCompatActivity() {
             vaults.map { v -> if (multiAcct) "${v.name} · ${v.accountEmail}" else v.name },
         )
 
-        existing = intent.getStringExtra(EXTRA_ITEM_ID)?.let { app.session.findItem(it) }
         val cur = existing
         if (cur != null) {
             supportActionBar?.title = getString(R.string.edit)

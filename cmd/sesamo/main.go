@@ -49,7 +49,7 @@ Read
                                      its environment replaced by the secret
 
 Write (keys with write access)
-  sesamo create --vault V --title T [--type login|card|identity|note]
+  sesamo create --vault V --title T [--type login|card|identity|note|api_token|...]
                 [--generate] [FIELD=VALUE ...]
   sesamo edit ITEM [--vault V] [--title T] [--generate] [FIELD=VALUE ...]
   sesamo delete ITEM [--vault V] --yes

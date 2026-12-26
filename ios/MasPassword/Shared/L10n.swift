@@ -1,4 +1,5 @@
 import Foundation
+import MasPasswordCore
 
 /// Compact Spanish/English string lookup shared across iOS, macOS and AutoFill.
 /// Defaults to Spanish (matching opensesamo.com) unless the user's preferred
@@ -18,7 +19,18 @@ enum L10n {
         case "card": return s("Tarjeta", "Card")
         case "note": return s("Nota segura", "Secure note")
         case "identity": return s("Identidad", "Identity")
+        case "api_token": return s("Clave de API", "API key")
+        case _ where FieldKind.itemType(type) != nil: return FieldKind.itemType(type).map { s($0.es, $0.en) } ?? ""
         default: return s("Inicio de sesión", "Login")
+        }
+    }
+
+    /// For the tabs of the form, where the whole name does not fit.
+    static func shortTypeName(_ type: String) -> String {
+        switch type {
+        case "login": return "Login"
+        case "note": return s("Nota", "Note")
+        default: return typeName(type)
         }
     }
 

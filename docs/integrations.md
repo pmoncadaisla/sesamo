@@ -81,6 +81,8 @@ The server decrypts to answer. See [Security model](#security-model) before choo
 
 ### Kinds of custom field
 
+Most kinds are also item types: an item of type `api_token` or `wifi` has `url` and `notes`, and keeps its data in custom fields, the first of that kind.
+
 A custom field can say what it holds in `kind`: `gcp_service_account`, `aws_credentials`, `ssh_private_key`, `json`, `env`... The OpenAPI document has the list. The value is always in the format of the tool that reads it, so it can go straight to a file:
 
 ```bash

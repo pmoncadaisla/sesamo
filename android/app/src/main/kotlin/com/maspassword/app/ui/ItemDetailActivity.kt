@@ -218,6 +218,8 @@ class ItemDetailActivity : AppCompatActivity() {
         "card" -> getString(R.string.type_card)
         "note" -> getString(R.string.type_note)
         "identity" -> getString(R.string.type_identity)
+        ItemData.TYPE_API_KEY -> getString(R.string.type_api_key)
+        in ItemData.KIND_TYPES -> getString(R.string.type_other)
         else -> getString(R.string.type_login)
     }
 

@@ -1,7 +1,7 @@
 import SwiftUI
 import MasPasswordCore
 
-/// Full item inspector shared between iOS and macOS (all 4 item types, live
+/// Full item inspector shared between iOS and macOS (every item type, live
 /// TOTP ring, strength bar, visual card, passkey metadata, custom fields,
 /// attachments metadata, tags, edit/delete/favorite).
 struct ItemDetailView: View {
@@ -137,7 +137,7 @@ struct ItemDetailView: View {
                     }
 
                     if !d.customFields.isEmpty {
-                        sectionBox(title: L10n.s("Campos personalizados", "Custom fields")) {
+                        sectionBox(title: FieldKind.itemType(d.type) == nil ? L10n.s("Campos personalizados", "Custom fields") : L10n.s("Datos", "Details")) {
                             ForEach(Array(d.customFields.enumerated()), id: \.offset) { idx, cf in
                                 customField(cf, idx: idx, item: item)
                             }

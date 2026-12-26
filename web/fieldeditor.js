@@ -64,15 +64,17 @@ export function addField(cf, att = null) {
   const kindBtn = el('button', { type: 'button', className: 'cf-kind' });
   kindBtn.addEventListener('click', () => openKindPicker(kindBtn, (k) => changeKind(row, k)));
   const labelInput = el('input', { type: 'text', className: 'cf-label', autocomplete: 'off', value: cf.label || '' });
-  labelInput.setAttribute('aria-label', t('items.customFields.label'));
   const hidden = el('input', { type: 'checkbox', className: 'cf-hidden', checked: !!cf.hidden });
-  const hide = el('label', { className: 'cf-hidden-toggle', title: t('actions.hide') }, hidden, iconEl('eyeOff'));
+  hidden.addEventListener('change', () => { state.revealed = false; cover(row); });
+  const hide = el('label', { className: 'checkbox-row cf-hidden-toggle' }, hidden, el('span', { textContent: t('items.customFields.hide') }));
   const remove = el('button', { type: 'button', className: 'btn-icon btn-icon-danger cf-remove', title: t('actions.delete') }, iconEl('x'));
   remove.addEventListener('click', () => { rows.delete(row); row.remove(); });
 
   row.append(
-    el('div', { className: 'cf-head' }, kindBtn, labelInput, hide, remove),
+    el('div', { className: 'cf-head' }, kindBtn, remove),
+    el('label', { className: 'cf-line' }, el('span', { textContent: t('items.customFields.name') }), labelInput),
     el('div', { className: 'cf-body' }),
+    hide,
   );
   host.list.append(row);
   drawBody(row);
@@ -80,11 +82,29 @@ export function addField(cf, att = null) {
 }
 
 /** Add an empty field, or one holding a value, and put the cursor in it. */
-export function addNewField(kind, value = '', att = null) {
+export function addNewField(kind, value = '', att = null, { first = false } = {}) {
   const row = addField({ kind: kind.id, label: '', value, hidden: !!kind.secret }, att);
+  if (first && host.list.firstChild !== row) {
+    host.list.prepend(row);
+    const entries = [...rows];
+    rows.clear();
+    for (const [r, state] of [entries.at(-1), ...entries.slice(0, -1)]) rows.set(r, state);
+  }
   row.scrollIntoView({ block: 'nearest' });
   (value || att ? row.querySelector('.cf-label') : row.querySelector('.cf-body input:not([type=file]), .cf-body textarea') || row.querySelector('.cf-label')).focus();
   return row;
+}
+
+export const hasField = (kind) => [...rows.values()].some((s) => s.kind === kind);
+
+/** Take away the field of that kind if nothing was written in it. */
+export function removeEmptyField(kind) {
+  for (const [row, state] of rows) {
+    if (state.kind !== kind || state.att || currentValue(state) || row.querySelector('.cf-label').value.trim()) continue;
+    rows.delete(row);
+    row.remove();
+    return;
+  }
 }
 
 export async function addFileField(file) {
@@ -92,11 +112,38 @@ export async function addFileField(file) {
   if (att) addNewField(kindById(PREVIEWABLE.test(att.type) ? 'image' : 'file'), att.name, att);
 }
 
+// Whether the value is hidden is also how it is edited: covered until the eye
+// is pressed. Done with CSS because a password input cannot have several lines
+// and browsers offer to save what is typed in one.
+function cover(row) {
+  const state = rows.get(row);
+  const hidden = row.querySelector('.cf-hidden').checked;
+  const covered = hidden && !state.revealed;
+  for (const input of row.querySelectorAll('.cf-secret')) {
+    input.classList.toggle('cf-covered', covered);
+  }
+  for (const eye of row.querySelectorAll('.cf-eye')) {
+    eye.style.display = hidden ? '' : 'none';
+    eye.title = t(state.revealed ? 'actions.hide' : 'actions.show');
+    eye.setAttribute('aria-label', eye.title);
+    eye.replaceChildren(iconEl(state.revealed ? 'eyeOff' : 'eye', 15));
+  }
+}
+
+/** A secret input with the button to see it. */
+function withEye(row, input) {
+  const eye = el('button', { type: 'button', className: 'btn-icon cf-eye' });
+  eye.addEventListener('click', () => { const state = rows.get(row); state.revealed = !state.revealed; cover(row); });
+  input.classList.add('cf-secret');
+  input.setAttribute('data-1p-ignore', '');
+  return el('div', { className: 'cf-value-row' }, input, eye);
+}
+
 function drawBody(row) {
   const state = rows.get(row);
   const { kind } = state;
   row.querySelector('.cf-kind').replaceChildren(iconEl(kind.icon), el('span', { textContent: label(kind) }), iconEl('chevronDown', 12));
-  row.querySelector('.cf-label').placeholder = t('items.customFields.label');
+  row.querySelector('.cf-label').placeholder = kind.id === 'text' || kind.id === 'password' ? t('items.customFields.namePlaceholder') : label(kind);
   row.querySelector('.cf-hidden-toggle').style.display = kind.file ? 'none' : '';
 
   const body = row.querySelector('.cf-body');
@@ -111,7 +158,7 @@ function drawBody(row) {
   if (kind.parts) state.parts = state.value ? parseParts(kind.id, state.value) : {};
   if (state.parts) {
     const grid = el('div', { className: 'cf-parts' });
-    for (const [name, text] of kind.parts) {
+    for (const [name, text, secret] of kind.parts) {
       const input = el('input', { type: 'text', autocomplete: 'off', spellcheck: false, value: state.parts[name] || '' });
       input.addEventListener('input', () => { state.parts[name] = input.value.trim(); });
       // The whole credential pasted into one of its parts fills them all.
@@ -122,7 +169,7 @@ function drawBody(row) {
         state.value = text;
         drawBody(row);
       });
-      grid.append(el('label', {}, el('span', { textContent: text }), input));
+      grid.append(el('label', {}, el('span', { textContent: text }), secret ? withEye(row, input) : input));
     }
     body.append(grid);
   } else {
@@ -133,7 +180,7 @@ function drawBody(row) {
       : el('input', { className: 'cf-value', type: 'text', inputMode: kind.input && kind.input !== 'date' ? kind.input : '' });
     if (kind.input === 'date' && /^(\d{4}-\d\d-\d\d)?$/.test(state.value)) input.type = 'date';
     input.autocomplete = 'off';
-    input.placeholder = t('items.customFields.value');
+    input.placeholder = t('items.customFields.valuePlaceholder');
     input.setAttribute('aria-label', t('items.customFields.value'));
     input.value = state.value;
     input.addEventListener('input', () => { state.value = input.value; suggestForRow(row); });
@@ -144,8 +191,9 @@ function drawBody(row) {
       state.value = text;
       drawBody(row);
     });
-    body.append(input);
+    body.append(el('label', { className: 'cf-line' }, el('span', { textContent: t('items.customFields.value') }), withEye(row, input)));
   }
+  cover(row);
   if (kind.multiline || kind.parts) body.append(fileButton(t('fieldkinds.loadFile'), '', (file) => loadText(row, file)));
   suggestForRow(row);
 }
@@ -355,8 +403,11 @@ export function closeKindPicker() {
   anchor.focus();
 }
 
-/** Short list of the usual kinds with a search box over all of them. */
-export function openKindPicker(anchor, onPick) {
+/**
+ * Short list of the usual kinds with a search box over all of them, or the
+ * whole list when `from` narrows it down.
+ */
+export function openKindPicker(anchor, onPick, from = KINDS) {
   const again = picker?.anchor === anchor;
   closeKindPicker();
   if (again) return;
@@ -368,7 +419,7 @@ export function openKindPicker(anchor, onPick) {
   const list = el('div', { className: 'kind-list', id: 'kind-picker-list' });
   list.setAttribute('role', 'listbox');
   const box = el('div', { className: 'kind-picker' }, el('div', { className: 'kind-search' }, iconEl('search'), search), list);
-  let all = false;
+  let all = from !== KINDS;
   let active = 0;
 
   const options = () => [...list.querySelectorAll('.kind-option')];
@@ -382,7 +433,7 @@ export function openKindPicker(anchor, onPick) {
   };
   const draw = () => {
     const query = search.value.trim();
-    const kinds = all && !query ? KINDS : searchKinds(query);
+    const kinds = all && !query ? from : searchKinds(query, from);
     const grouped = all || query;
     const nodes = [];
     const groups = grouped ? Object.keys(GROUPS) : [null];

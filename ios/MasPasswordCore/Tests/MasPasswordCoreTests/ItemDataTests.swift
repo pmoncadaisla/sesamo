@@ -26,7 +26,7 @@ final class ItemDataTests: XCTestCase {
     }
 
     func testUnknownTypeNormalizesToLogin() throws {
-        XCTAssertEqual(try ItemData.fromJson(#"{"type":"wifi"}"#).type, "login")
+        XCTAssertEqual(try ItemData.fromJson(#"{"type":"passport"}"#).type, "login")
         XCTAssertEqual(try ItemData.fromJson(#"{"type":"card"}"#).type, "card")
         XCTAssertEqual(try ItemData.fromJson(#"{"type":"note"}"#).type, "note")
         XCTAssertEqual(try ItemData.fromJson(#"{"type":"identity"}"#).type, "identity")

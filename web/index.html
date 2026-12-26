@@ -562,10 +562,12 @@
     <h3 id="modal-item-title">Nuevo elemento</h3>
 
     <div id="item-type-selector" class="type-selector">
-      <button class="type-tab active" data-type="login"><span data-icon="key" data-icon-size="14"></span> <span data-i18n="type.login">Login</span></button>
-      <button class="type-tab" data-type="card"><span data-icon="card" data-icon-size="14"></span> <span data-i18n="type.card">Tarjeta</span></button>
-      <button class="type-tab" data-type="note"><span data-icon="note" data-icon-size="14"></span> <span data-i18n="type.note">Nota</span></button>
+      <button class="type-tab active" data-type="login"><span data-icon="key" data-icon-size="14"></span> <span data-i18n="type.tab.login">Login</span></button>
+      <button class="type-tab" data-type="api_token"><span data-icon="key" data-icon-size="14"></span> <span data-i18n="type.apiKey">Clave de API</span></button>
+      <button class="type-tab" data-type="card"><span data-icon="card" data-icon-size="14"></span> <span data-i18n="type.tab.card">Tarjeta</span></button>
+      <button class="type-tab" data-type="note"><span data-icon="note" data-icon-size="14"></span> <span data-i18n="type.tab.note">Nota</span></button>
       <button class="type-tab" data-type="identity"><span data-icon="identity" data-icon-size="14"></span> <span data-i18n="type.identity">Identidad</span></button>
+      <button class="type-tab" id="btn-item-more-types" type="button"><span data-icon="dots" data-icon-size="14"></span> <span class="type-more-label" data-i18n="type.more">Otros</span></button>
     </div>
 
     <div class="form-row">
@@ -660,6 +662,15 @@
       </div>
     </div>
 
+    <!-- Types made of custom fields: API key, SSH key, wifi... -->
+    <div data-type-fields="kind" style="display:none;">
+      <div id="item-fields-main"></div>
+      <div class="form-group">
+        <label data-i18n="fields.website">Sitio web</label>
+        <input type="text" id="item-kind-url-input" placeholder="https://..." autocomplete="off">
+      </div>
+    </div>
+
     <!-- Note field (also shown for note type as the primary body) -->
     <div class="form-group">
       <label data-i18n="fields.notes">Notas</label>
@@ -677,13 +688,15 @@
     </label>
 
     <!-- Custom fields (stored inside the encrypted blob) -->
-    <div class="form-group" style="margin-top:14px;">
+    <div id="item-fields-extra">
+    <div class="form-group" id="item-custom-fields" style="margin-top:14px;">
       <label data-i18n="items.customFields">Campos personalizados</label>
       <div id="custom-fields-list" class="custom-fields-list"></div>
       <button type="button" class="attach-add-btn" id="btn-add-custom-field">
         <span data-icon="plus" data-icon-size="14"></span>
         <span data-i18n="items.customFields.add">Añadir campo</span>
       </button>
+    </div>
     </div>
 
     <!-- Attachments (stored inside the encrypted blob) -->

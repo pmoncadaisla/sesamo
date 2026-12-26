@@ -10,8 +10,8 @@ import { readKdbx, kdbxEntriesToItems } from '/kdbx-read.js';
 import { initI18n, getLocale, setLocale, t, applyI18n, LOCALES } from '/i18n.js';
 import { icon, faviconUrl } from '/icons.js';
 import { MAX_ATTACHMENTS, fileToAttachment, attachmentDataUrl, formatSize } from '/attachments.js';
-import { kindOf, parseParts, summarize } from '/fieldkinds.js';
-import { initFieldEditor, fillFields, readFields, clearFields, addNewField, watchPaste, clearSuggestions, openKindPicker, closeKindPicker, PREVIEWABLE } from '/fieldeditor.js';
+import { kindOf, kindLabel, itemKind, ITEM_KINDS, parseParts, summarize } from '/fieldkinds.js';
+import { initFieldEditor, fillFields, readFields, clearFields, addNewField, hasField, removeEmptyField, watchPaste, clearSuggestions, openKindPicker, closeKindPicker, PREVIEWABLE } from '/fieldeditor.js';
 import { createSharePayload, decryptSharePayload, buildShareUrl, parseShareHash } from '/sharelink.js';
 import { findDuplicateGroups } from '/duplicates.js';
 import { initOnboarding, onboardingStepDone, shouldShowWelcome } from '/onboarding.js';
@@ -29,9 +29,16 @@ const ITEM_TYPES = {
   note:     { icon: 'note' },
   identity: { icon: 'identity' },
 };
-function itemType(data) { return ITEM_TYPES[data?.type] ? data.type : 'login'; }
-function typeLabel(type) { return t('type.' + (ITEM_TYPES[type] ? type : 'login')); }
-function typeIconHtml(type, size = 16) { return icon(ITEM_TYPES[ITEM_TYPES[type] ? type : 'login'].icon, { size }); }
+// The rest of the types are kinds of field (fieldkinds.js): an API key, an SSH
+// key, a wifi... Their data is in the custom fields, the first of that kind.
+const API_KEY = 'api_token';
+function itemType(data) { return ITEM_TYPES[data?.type] || itemKind(data?.type) ? data.type : 'login'; }
+function typeLabel(type) {
+  if (type === API_KEY) return t('type.apiKey');
+  const kind = itemKind(type);
+  return kind ? kindLabel(kind, getLocale()) : t('type.' + (ITEM_TYPES[type] ? type : 'login'));
+}
+function typeIconHtml(type, size = 16) { return icon((ITEM_TYPES[type] || itemKind(type) || ITEM_TYPES.login).icon, { size }); }
 
 // --- State ---
 let token = null;
@@ -1426,7 +1433,7 @@ function itemSubtitle(data) {
   const ty = itemType(data);
   if (ty === 'card') return data.card_number ? '•••• ' + data.card_number.replace(/\s/g, '').slice(-4) : typeLabel('card');
   if (ty === 'identity') return data.id_email || data.id_fullname || typeLabel('identity');
-  if (ty === 'note') return typeLabel('note');
+  if (ty === 'note' || itemKind(ty)) return typeLabel(ty);
   return data.username || '';
 }
 
@@ -1661,6 +1668,10 @@ function renderDetail(data) {
     html += fieldRow(t('fields.address'), data.id_address);
     html += fieldRow(t('fields.company'), data.id_company);
     html += fieldRow(t('fields.notes'), data.notes);
+  } else if (itemKind(type)) {
+    html += (data.customFields || []).map(cf => customFieldHtml(cf, data.attachments || [])).join('');
+    html += fieldRow(t('fields.website'), data.url, { url: true });
+    html += fieldRow(t('fields.notes'), data.notes);
   } else {
     html += fieldRow(t('fields.notes'), data.notes) ||
       `<div class="field"><div class="field-main"><div class="field-label">${esc(t('fields.notes'))}</div><div class="field-value">-</div></div></div>`;
@@ -1688,7 +1699,7 @@ function renderDetail(data) {
 
   // Custom fields (inside the encrypted blob): hidden ones masked with reveal toggle.
   const cfs = data.customFields || [];
-  if (cfs.length) {
+  if (cfs.length && !itemKind(type)) {
     html += `<div class="detail-section-title">${esc(t('items.customFields'))}</div>`;
     for (const cf of cfs) html += customFieldHtml(cf, data.attachments || []);
   }
@@ -2073,6 +2084,8 @@ function miniDetailHtml(data) {
     add(t('fields.phone'), data.id_phone);
     add(t('fields.address'), data.id_address);
     add(t('fields.company'), data.id_company);
+  } else {
+    add(t('fields.website'), data.url);
   }
   add(t('fields.notes'), data.notes);
   for (const cf of data.customFields || []) {
@@ -2141,13 +2154,35 @@ function stopTOTP() {
 let itemFormType = 'login';
 
 function setItemFormType(type) {
-  itemFormType = ITEM_TYPES[type] ? type : 'login';
-  document.querySelectorAll('#item-type-selector .type-tab').forEach(tab => {
-    tab.classList.toggle('active', tab.dataset.type === itemFormType);
+  itemFormType = itemType({ type });
+  const kind = itemKind(itemFormType);
+  let tabbed = false;
+  document.querySelectorAll('#item-type-selector .type-tab[data-type]').forEach(tab => {
+    const active = tab.dataset.type === itemFormType;
+    tabbed ||= active;
+    tab.classList.toggle('active', active);
   });
+  // The last tab opens the rest of the types and shows the one chosen.
+  const more = document.getElementById('btn-item-more-types');
+  more.classList.toggle('active', !tabbed);
+  more.querySelector('.type-more-label').textContent = tabbed ? t('type.more') : typeLabel(itemFormType);
   document.querySelectorAll('#modal-item [data-type-fields]').forEach(sec => {
-    sec.style.display = sec.dataset.typeFields === itemFormType ? 'block' : 'none';
+    sec.style.display = sec.dataset.typeFields.split(' ').includes(kind ? 'kind' : itemFormType) ? 'block' : 'none';
   });
+  // For these types the custom fields are the item: right under the title.
+  const fields = document.getElementById('item-custom-fields');
+  document.getElementById(kind ? 'item-fields-main' : 'item-fields-extra').append(fields);
+  fields.querySelector('label').textContent = t(kind ? 'items.details' : 'items.customFields');
+}
+
+// Chosen by hand: the item starts with a field of its kind, and the one of the
+// previous kind goes if nothing was written in it.
+function chooseItemFormType(type) {
+  const before = itemKind(itemFormType);
+  if (before) removeEmptyField(before);
+  setItemFormType(type);
+  const kind = itemKind(itemFormType);
+  if (kind && !hasField(kind)) addNewField(kind, '', null, { first: true });
 }
 
 const val = id => (document.getElementById(id)?.value ?? '').trim();
@@ -2219,6 +2254,8 @@ async function saveItem() {
     dataObj.id_phone = val('item-id-phone');
     dataObj.id_address = val('item-id-address');
     dataObj.id_company = val('item-id-company');
+  } else if (itemKind(itemFormType)) {
+    dataObj.url = val('item-kind-url-input');
   }
 
   // Common extras — ALL stored inside the encrypted blob (zero-knowledge).
@@ -2269,7 +2306,7 @@ const FORM_FIELDS = [
   'item-totp-input', 'item-notes-input', 'item-tags-input', 'item-icon-input',
   'item-card-holder', 'item-card-number', 'item-card-brand', 'item-card-exp',
   'item-card-cvv', 'item-card-pin',
-  'item-id-fullname', 'item-id-email', 'item-id-phone', 'item-id-address', 'item-id-company',
+  'item-id-fullname', 'item-id-email', 'item-id-phone', 'item-id-address', 'item-id-company', 'item-kind-url-input',
 ];
 
 function clearItemForm() {
@@ -2296,6 +2333,7 @@ function fillItemForm(data) {
   document.getElementById('item-user-input').value = data.username || '';
   document.getElementById('item-pw-input').value = data.password || '';
   document.getElementById('item-url-input').value = data.url || '';
+  document.getElementById('item-kind-url-input').value = data.url || '';
   document.getElementById('item-totp-input').value = data.totp_secret || '';
   document.getElementById('item-card-holder').value = data.card_holder || '';
   document.getElementById('item-card-number').value = data.card_number || '';
@@ -3581,8 +3619,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('btn-gen-pw').addEventListener('click', () => openGenerator('item-pw-input'));
 
   // Item type selector tabs
-  document.querySelectorAll('#item-type-selector .type-tab').forEach(tab => {
-    tab.addEventListener('click', () => setItemFormType(tab.dataset.type));
+  document.getElementById('btn-item-more-types').addEventListener('click', (e) => {
+    openKindPicker(e.currentTarget, kind => chooseItemFormType(kind.id), ITEM_KINDS.filter(k => k.id !== API_KEY));
+  });
+  document.querySelectorAll('#item-type-selector .type-tab[data-type]').forEach(tab => {
+    tab.addEventListener('click', () => chooseItemFormType(tab.dataset.type));
   });
   // Live strength meter while typing a password
   document.getElementById('item-pw-input').addEventListener('input', e => {

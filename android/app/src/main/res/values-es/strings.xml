@@ -116,6 +116,8 @@
     <string name="type_card">Tarjeta</string>
     <string name="type_note">Nota</string>
     <string name="type_identity">Identidad</string>
+    <string name="type_api_key">Clave de API</string>
+    <string name="type_other">Otro</string>
 
     <string name="biometric_title">Desbloquear Sésamo</string>
 
