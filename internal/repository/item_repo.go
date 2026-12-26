@@ -110,10 +110,11 @@ func (r *itemRepo) GetByID(ctx context.Context, id uuid.UUID) (*models.Item, err
 func (r *itemRepo) ListByVault(ctx context.Context, vaultID uuid.UUID) ([]ItemWithAuthor, error) {
 	var items []ItemWithAuthor
 	query := `SELECT i.*,
-	                 COALESCE(u.email, '') AS updated_by_email,
+	                 COALESCE(l.email, u.email, '') AS updated_by_email,
 	                 COALESCE(u.display_name, '') AS updated_by_name
 	          FROM items i
 	          LEFT JOIN users u ON u.id = i.updated_by
+	          LEFT JOIN user_login_emails l ON l.user_id = u.id
 	          WHERE i.vault_id = $1
 	          ORDER BY i.created_at DESC`
 	err := r.db.SelectContext(ctx, &items, query, vaultID)
@@ -184,10 +185,11 @@ func (r *itemRepo) Delete(ctx context.Context, id uuid.UUID) error {
 func (r *itemRepo) ListHistory(ctx context.Context, itemID uuid.UUID) ([]ItemHistoryWithAuthor, error) {
 	var history []ItemHistoryWithAuthor
 	query := `SELECT h.*,
-	                 COALESCE(u.email, '') AS changed_by_email,
+	                 COALESCE(l.email, u.email, '') AS changed_by_email,
 	                 COALESCE(u.display_name, '') AS changed_by_name
 	          FROM item_history h
 	          LEFT JOIN users u ON u.id = h.changed_by
+	          LEFT JOIN user_login_emails l ON l.user_id = u.id
 	          WHERE h.item_id = $1
 	          ORDER BY h.created_at DESC`
 	err := r.db.SelectContext(ctx, &history, query, itemID)

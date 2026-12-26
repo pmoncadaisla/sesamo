@@ -17,6 +17,9 @@ var ErrEmailExists = errors.New("email already exists")
 type UserRepository interface {
 	Create(ctx context.Context, user *models.User) error
 	GetByID(ctx context.Context, id uuid.UUID) (*models.User, error)
+	// GetByEmail finds the account that signs in with email. An account whose
+	// login email matches wins over one created with that address, so a
+	// duplicate made before the change was recorded stops being picked.
 	GetByEmail(ctx context.Context, email string) (*models.User, error)
 	// FindOrCreateByEmail returns the user for email, creating it (without
 	// SRP credentials) on first sight. The bool reports whether this call
@@ -35,6 +38,10 @@ type UserRepository interface {
 type userRepo struct {
 	db *sqlx.DB
 }
+
+// userSelect reads an account together with its current address, if it changed.
+const userSelect = `SELECT u.*, l.email AS login_email
+	  FROM users u LEFT JOIN user_login_emails l ON l.user_id = u.id`
 
 func NewUserRepository(db *sqlx.DB) UserRepository {
 	return &userRepo{db: db}
@@ -57,7 +64,7 @@ func (r *userRepo) Create(ctx context.Context, user *models.User) error {
 
 func (r *userRepo) GetByID(ctx context.Context, id uuid.UUID) (*models.User, error) {
 	var user models.User
-	err := r.db.GetContext(ctx, &user, "SELECT * FROM users WHERE id = $1", id)
+	err := r.db.GetContext(ctx, &user, userSelect+" WHERE u.id = $1", id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUserNotFound
 	}
@@ -69,7 +76,9 @@ func (r *userRepo) GetByID(ctx context.Context, id uuid.UUID) (*models.User, err
 
 func (r *userRepo) GetByEmail(ctx context.Context, email string) (*models.User, error) {
 	var user models.User
-	err := r.db.GetContext(ctx, &user, "SELECT * FROM users WHERE email = $1", email)
+	err := r.db.GetContext(ctx, &user, userSelect+`
+		 WHERE l.email = lower($1) OR u.email = $1
+		 ORDER BY (l.email IS NOT NULL AND l.email = lower($1)) DESC LIMIT 1`, email)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUserNotFound
 	}

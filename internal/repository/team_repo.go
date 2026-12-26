@@ -170,8 +170,9 @@ func (r *teamRepo) GetMember(ctx context.Context, teamID, userID uuid.UUID) (*mo
 
 func (r *teamRepo) ListMembers(ctx context.Context, teamID uuid.UUID) ([]TeamMemberWithEmail, error) {
 	var members []TeamMemberWithEmail
-	query := `SELECT tm.*, u.email, u.display_name, (u.public_key IS NOT NULL) as has_public_key FROM team_members tm
+	query := `SELECT tm.*, COALESCE(l.email, u.email) AS email, u.display_name, (u.public_key IS NOT NULL) as has_public_key FROM team_members tm
 	          JOIN users u ON u.id = tm.user_id
+	          LEFT JOIN user_login_emails l ON l.user_id = u.id
 	          WHERE tm.team_id = $1
 	          ORDER BY tm.joined_at ASC`
 	err := r.db.SelectContext(ctx, &members, query, teamID)

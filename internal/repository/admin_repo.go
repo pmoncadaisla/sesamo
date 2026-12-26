@@ -19,6 +19,7 @@ var ErrResetRequestNotFound = errors.New("reset request not found")
 type AdminUserRow struct {
 	ID              uuid.UUID  `db:"id" json:"id"`
 	Email           string     `db:"email" json:"email"`
+	KeyEmail        string     `db:"key_email" json:"-"` // see models.User.Email
 	DisplayName     string     `db:"display_name" json:"display_name"`
 	CreatedAt       time.Time  `db:"created_at" json:"created_at"`
 	EncryptionSetup bool       `db:"encryption_setup" json:"encryption_setup"`
@@ -80,7 +81,7 @@ func NewAdminRepository(db *sqlx.DB) AdminRepository {
 func (r *adminRepo) ListUsers(ctx context.Context) ([]AdminUserRow, error) {
 	var rows []AdminUserRow
 	query := `
-		SELECT u.id, u.email, u.display_name, u.created_at,
+		SELECT u.id, COALESCE(l.email, u.email) AS email, u.email AS key_email, u.display_name, u.created_at,
 		       (u.public_key IS NOT NULL AND u.encrypted_private_key IS NOT NULL) AS encryption_setup,
 		       (SELECT count(*) FROM team_members tm WHERE tm.user_id = u.id)               AS team_count,
 		       (SELECT count(*) FROM vaults v WHERE v.owner_id = u.id)                       AS vault_count,
@@ -91,6 +92,7 @@ func (r *adminRepo) ListUsers(ctx context.Context) ([]AdminUserRow, error) {
 		         WHERE rr.user_id = u.id AND rr.used_at IS NULL AND rr.cancelled_at IS NULL
 		           AND rr.expires_at > now())                                                AS pending_reset_at
 		  FROM users u
+		  LEFT JOIN user_login_emails l ON l.user_id = u.id
 		 ORDER BY u.created_at ASC`
 	if err := r.db.SelectContext(ctx, &rows, query); err != nil {
 		return nil, fmt.Errorf("listing users: %w", err)

@@ -145,7 +145,7 @@ func (h *AuthHandler) GetSession(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "INTERNAL_ERROR", "message": "internal error"}})
 		return
 	}
-	resp.IsAdmin = h.adminEmails.Contains(resp.Email)
+	resp.IsAdmin = h.adminEmails.Contains(resp.Email) || h.adminEmails.Contains(resp.LoginEmail)
 
 	c.JSON(http.StatusOK, resp)
 }
