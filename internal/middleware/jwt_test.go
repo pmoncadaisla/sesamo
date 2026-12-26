@@ -182,6 +182,12 @@ func (m *mockUserRepo) GetPublicKey(_ context.Context, _ uuid.UUID) (string, err
 	return "", nil
 }
 
+func (m *mockUserRepo) ResolveIdentity(context.Context, repository.Identity, bool) (*repository.SignIn, error) {
+	return nil, repository.ErrUserNotFound
+}
+
+func (m *mockUserRepo) CountMasterKeyVaults(context.Context, uuid.UUID) (int, error) { return 0, nil }
+
 func (m *mockUserRepo) GetPublicKeysByIDs(_ context.Context, _ []uuid.UUID) (map[uuid.UUID]string, error) {
 	return nil, nil
 }

@@ -285,16 +285,26 @@ The person runs the reset themselves in one of two ways:
 
 The person and their team admins get an email. The audit log records `account.reset` (self-service), `account.reset_requested` (an admin sends the link) and `account.reset_confirmed` (the person runs it), always with the email of the account.
 
-## When someone's email changes
+## Sign-in identity and email changes
 
-SSO finds the account by email, so a new address at the identity provider (a company changing its domain, say) would open a new, empty account. Do not fix it by editing `users.email` on an account that already has a master password: clients salt its keys with that address, and the vault would stop opening.
+The first time someone signs in with SSO, their account is found by email and tied to the identifier the provider gives that person (the OIDC `sub`, in `user_identities`). From then on that identifier decides, not the email:
 
-Record the new address instead. It finds the account at sign-in and is the one people see, while the old one stays as the salt:
+- If their address changes at the provider, they keep their account. The new address is recorded and shown on the next sign-in.
+- If somebody else is given an address that belongs to a tied account, they are turned away.
+
+`users.email` never changes on an account that has a master password: clients salt its keys with it, and the vault would stop opening. The current address lives in `user_login_emails`.
+
+People whose address changed before they were tied need the new one recorded by hand:
 
 ```sql
 -- Accounts with a master password
 INSERT INTO user_login_emails (user_id, email)
 SELECT id, 'ana@new.example' FROM users WHERE email = 'ana@old.example';
+
+-- If she already signed in with the new address, release the identity from
+-- that second account so the next sign-in ties it to the original one
+DELETE FROM user_identities
+ WHERE user_id = (SELECT id FROM users WHERE email = 'ana@new.example');
 
 -- Invited accounts that were never set up have no keys: rename them
 UPDATE users SET email = 'ana@new.example'
@@ -302,8 +312,15 @@ UPDATE users SET email = 'ana@new.example'
 ```
 
 - Go person by person, from the identity provider's own list. Swapping the domain for everyone can hand an account to a namesake.
-- If the person already signed in with the new address, that second account stays in the database but SSO no longer opens it. Have them move anything they saved there first.
+- The second account stays in the database, but SSO no longer opens it. Have them move anything they saved there first.
 - They keep the master password of the original account.
+- If the provider deletes and recreates someone's user, its identifier is new and they are turned away. Once you have checked who they are, delete their row in `user_identities`.
+
+## Recovery key and personal vaults
+
+The recovery key gives back the account's private key. Vaults with a key of their own, wrapped for that private key, open again after a recovery. Personal vaults used to be encrypted straight under the master-password key, which the recovery key cannot give back.
+
+The web app gives every personal vault its own key when it is created and, for older ones, the next time the owner unlocks. A recovery that would still leave vaults unreadable says how many and asks before going on.
 
 ## Audit
 

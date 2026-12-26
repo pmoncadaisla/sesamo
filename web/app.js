@@ -1,5 +1,5 @@
 import { SRPClient, generateVerifier } from '/srp.js';
-import { usesOwnKey } from '/integration-key.js';
+import { usesOwnKey, rekeyVault } from '/integration-key.js';
 import { initIntegrations, clearIntegrations } from '/integrations.js';
 import { deriveKey, encrypt, decrypt, generatePassword, generateKeyPair, encryptPrivateKey, decryptPrivateKey, encryptWithPublicKey, decryptWithPrivateKey, generateVaultKey, importVaultKey, generateTOTP, generateRecoveryKey, deriveRecoveryKey, derivePrfKey, wrapEncKey, unwrapEncKey } from '/crypto.js';
 import { generatePassword as genAdvanced, generatePassphrase, passwordEntropyBits } from '/generator.js';
@@ -86,6 +86,7 @@ async function api(method, path, body) {
     const err = new Error(data?.error?.message || `HTTP ${res.status}`);
     err.status = res.status;
     err.code = data?.error?.code;
+    err.count = data?.error?.count;
     // The vault got its own key elsewhere: refresh the list so a retry works.
     if (err.code === 'STALE_VAULT_KEY') await loadVaults().catch(() => {});
     throw err;
@@ -487,6 +488,7 @@ async function login() {
     startAutoLock();
     toast(t('toast.loggedIn'));
     await Promise.all([loadVaults(), loadTeams()]);
+    await giveVaultsOwnKey();
     startOnboarding(email);
 
     // Navigate to pending route or show main app
@@ -1016,6 +1018,7 @@ async function restoreSessionFromKeystore() {
   lockContext = { email: iapSession.email, encryptedPrivateKey: iapSession.encrypted_private_key };
   startAutoLock();
   await Promise.all([loadVaults(), loadTeams()]);
+  await giveVaultsOwnKey();
   startOnboarding(iapSession.email);
   showMainApp();
   renderSidebar();
@@ -1068,6 +1071,7 @@ async function iapUnlock() {
     startAutoLock();
     toast(t('toast.unlocked'));
     await Promise.all([loadVaults(), loadTeams()]);
+    await giveVaultsOwnKey();
     startOnboarding(iapSession.email);
     showMainApp();
     renderSidebar();
@@ -1278,7 +1282,7 @@ async function recover() {
     const newRecoveryEncPrivKey = await encrypt(newRecoveryAesKey, JSON.stringify(privateKeyJwk));
 
     // 6. Send recovery request (with proof-of-possession from step 2b)
-    await api('POST', '/auth/recover', {
+    const request = {
       email,
       challenge_id: challenge.challenge_id,
       nonce,
@@ -1286,7 +1290,14 @@ async function recover() {
       srp_verifier: verifier,
       encrypted_private_key: newEncryptedPrivKey,
       recovery_encrypted_private_key: newRecoveryEncPrivKey,
-    });
+    };
+    try {
+      await api('POST', '/auth/recover', request);
+    } catch (e) {
+      if (e.code !== 'UNRECOVERABLE_VAULTS') throw e;
+      if (!window.confirm(t('recover.vaultLoss', { count: e.count }))) return;
+      await api('POST', '/auth/recover', { ...request, accept_vault_loss: true });
+    }
 
     toast(t('toast.passwordResetSuccess'));
     showRecoveryKeyScreen(newRecoveryKey, () => {
@@ -1358,6 +1369,25 @@ async function loadVaults() {
   if (currentVault) currentVault = vaults.find(v => v.id === currentVault.id) || currentVault;
 }
 
+// The recovery key gives back the private key, not the master-password key, so
+// a personal vault encrypted straight under the latter is lost with a forgotten
+// password. Give each one a key of its own, wrapped for the private key like
+// team vaults have. Runs before the vaults are shown, so nothing on screen goes
+// stale. A failure leaves the vault as it was, for the next unlock.
+async function giveVaultsOwnKey() {
+  const userId = getCurrentUserId();
+  const pending = vaults.filter(v => v.owner_id === userId && !usesOwnKey(v));
+  if (!pending.length) return;
+  for (const v of pending) {
+    try {
+      await rekeyVault({ api, vaultId: v.id, masterKey: encKey, privateKey, userId });
+    } catch (e) {
+      console.warn('vault keeps the master-password key', v.id, e.code || e.name);
+    }
+  }
+  await loadVaults().catch(() => {});
+}
+
 async function createVault() {
   const nameInput = document.getElementById('vault-name-input');
   const name = nameInput.value.trim();
@@ -1369,6 +1399,7 @@ async function createVault() {
     closeModal('modal-vault');
     nameInput.value = '';
     await loadVaults();
+    await giveVaultsOwnKey();
     renderSidebar();
     toast(t('vault.created'));
     onboardingStepDone('vault');
@@ -3012,6 +3043,7 @@ async function passkeyLogin() {
       startAutoLock();
       toast(t('toast.unlocked'));
       await Promise.all([loadVaults(), loadTeams()]);
+      await giveVaultsOwnKey();
       startOnboarding(session.email);
       showMainApp();
       renderSidebar();

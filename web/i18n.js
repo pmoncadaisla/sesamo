@@ -67,7 +67,7 @@ const es = {
   'reset.keepShared': 'Las cajas fuertes compartidas con tus equipos se conservan: un administrador de cada equipo te las volverá a compartir al abrir el equipo.',
   'reset.devices': 'Tus passkeys y dispositivos vinculados dejan de funcionar.',
   'reset.next': 'A continuación crearás una nueva contraseña maestra y recibirás una nueva clave de recuperación.',
-  'reset.haveKey': '¿Tienes tu clave de recuperación? Úsala en su lugar y no perderás nada.',
+  'reset.haveKey': '¿Tienes tu clave de recuperación? Úsala en su lugar para conservar tus datos.',
   'reset.useRecovery': 'Usar la clave de recuperación',
   'reset.confirmLabel': 'Escribe tu email para confirmar',
   'reset.submit': 'Resetear mi cuenta',
@@ -160,6 +160,7 @@ const es = {
   'recover.confirm': 'Confirmar nueva contraseña',
   'recover.confirm.placeholder': 'Confirma la nueva contraseña',
   'recover.submit': 'Restablecer contraseña',
+  'recover.vaultLoss': 'Bóvedas personales que la clave de recuperación no puede abrir: {count}. Si sigues, su contenido dejará de poder leerse. Si recuerdas tu contraseña maestra, cancela y entra una vez con ella: así quedarán protegidas. ¿Continuar?',
   'recover.backToLogin': 'Volver a iniciar sesión',
 
   // Lock screen
@@ -697,7 +698,7 @@ const en = {
   'reset.keepShared': 'Vaults shared with your teams are kept: an admin of each team will share them with you again when they open the team.',
   'reset.devices': 'Your passkeys and linked devices stop working.',
   'reset.next': 'Next you will create a new master password and get a new recovery key.',
-  'reset.haveKey': 'Do you have your recovery key? Use it instead and you lose nothing.',
+  'reset.haveKey': 'Do you have your recovery key? Use it instead to keep your data.',
   'reset.useRecovery': 'Use the recovery key',
   'reset.confirmLabel': 'Type your email to confirm',
   'reset.submit': 'Reset my account',
@@ -790,6 +791,7 @@ const en = {
   'recover.confirm': 'Confirm New Password',
   'recover.confirm.placeholder': 'Confirm new password',
   'recover.submit': 'Reset Password',
+  'recover.vaultLoss': 'Personal vaults the recovery key cannot open: {count}. If you go on, their contents will no longer be readable. If you remember your master password, cancel and sign in with it once: that protects them. Continue?',
   'recover.backToLogin': 'Back to login',
 
   // Lock screen
@@ -1327,7 +1329,7 @@ const fr = {
   'reset.keepShared': 'Les coffres partagés avec vos équipes sont conservés : un administrateur de chaque équipe vous les repartagera en ouvrant l’équipe.',
   'reset.devices': 'Vos passkeys et appareils liés cessent de fonctionner.',
   'reset.next': 'Vous créerez ensuite un nouveau mot de passe maître et recevrez une nouvelle clé de récupération.',
-  'reset.haveKey': 'Vous avez votre clé de récupération ? Utilisez-la plutôt, vous ne perdrez rien.',
+  'reset.haveKey': 'Vous avez votre clé de récupération ? Utilisez-la plutôt pour garder vos données.',
   'reset.useRecovery': 'Utiliser la clé de récupération',
   'reset.confirmLabel': 'Saisissez votre e-mail pour confirmer',
   'reset.submit': 'Réinitialiser mon compte',
@@ -1420,6 +1422,7 @@ const fr = {
   'recover.confirm': 'Confirmer le nouveau mot de passe',
   'recover.confirm.placeholder': 'Confirmez le nouveau mot de passe',
   'recover.submit': 'Réinitialiser le mot de passe',
+  'recover.vaultLoss': 'Coffres personnels que la clé de récupération ne peut pas ouvrir : {count}. Si vous continuez, leur contenu ne sera plus lisible. Si vous vous souvenez de votre mot de passe maître, annulez et connectez-vous une fois avec : ils seront alors protégés. Continuer ?',
   'recover.backToLogin': 'Retour à la connexion',
 
   // Lock screen

@@ -89,4 +89,7 @@ type RecoverRequest struct {
 	SRPVerifier                 string `json:"srp_verifier" binding:"required"`
 	EncryptedPrivateKey         string `json:"encrypted_private_key" binding:"required"`
 	RecoveryEncryptedPrivateKey string `json:"recovery_encrypted_private_key" binding:"required"`
+	// AcceptVaultLoss confirms that vaults still under the old master-password
+	// key will stay unreadable.
+	AcceptVaultLoss bool `json:"accept_vault_loss"`
 }

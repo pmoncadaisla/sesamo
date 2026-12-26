@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -430,5 +433,83 @@ func TestLoginEmailChange(t *testing.T) {
 	rows, err := repository.NewAdminRepository(db).ListUsers(ctx)
 	if err != nil || len(rows) != 2 {
 		t.Errorf("admin list = %+v err=%v", rows, err)
+	}
+}
+
+// TestResolveIdentity: the provider's subject decides the account, the email
+// only the first time.
+func TestResolveIdentity(t *testing.T) {
+	_, cleanup := setupTestServer(t)
+	defer cleanup()
+	ctx := context.Background()
+	db, err := sqlx.Connect("postgres", os.Getenv("DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	users := repository.NewUserRepository(db)
+	const google = "https://accounts.google.com"
+	signIn := func(sub, email string, allowCreate bool) (*repository.SignIn, error) {
+		return users.ResolveIdentity(ctx, repository.Identity{Issuer: google, Subject: sub, Email: email}, allowCreate)
+	}
+	must := func(sub, email string) *repository.SignIn {
+		t.Helper()
+		s, err := signIn(sub, email, true)
+		if err != nil {
+			t.Fatalf("%s as %s: %v", sub, email, err)
+		}
+		return s
+	}
+
+	// An existing account is tied on its first sign-in and stays the same.
+	ana := &models.User{Email: "ana@old.example"}
+	if err := users.Create(ctx, ana); err != nil {
+		t.Fatal(err)
+	}
+	if s := must("1", "ana@old.example"); s.User.ID != ana.ID || !s.Linked || s.Created {
+		t.Errorf("first sign-in = %+v", s)
+	}
+	if s := must("1", "ana@old.example"); s.User.ID != ana.ID || s.Linked || s.PreviousEmail != "" {
+		t.Errorf("second sign-in = %+v", s)
+	}
+
+	// New address, same subject: same account, key-derivation email untouched.
+	s := must("1", "ana@new.example")
+	if s.User.ID != ana.ID || s.PreviousEmail != "ana@old.example" || s.User.Email != "ana@old.example" || s.User.CurrentEmail() != "ana@new.example" {
+		t.Errorf("after the change = %+v, user %+v", s, s.User)
+	}
+
+	// Someone else given an address already tied to Ana does not get in.
+	for _, email := range []string{"ana@new.example", "ana@old.example"} {
+		if _, err := signIn("2", email, true); !errors.Is(err, repository.ErrIdentityConflict) {
+			t.Errorf("namesake as %s: err = %v, want ErrIdentityConflict", email, err)
+		}
+	}
+
+	// And back to the original address.
+	if s := must("1", "ana@old.example"); s.User.CurrentEmail() != "ana@old.example" {
+		t.Errorf("back to the original: %+v", s.User)
+	}
+
+	// Unknown people: created only when allowed, once even if racing.
+	if _, err := signIn("3", "leo@new.example", false); !errors.Is(err, repository.ErrUserNotFound) {
+		t.Errorf("uninvited: err = %v", err)
+	}
+	var wg sync.WaitGroup
+	var created atomic.Int32
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if s, err := signIn("3", "leo@new.example", true); err != nil {
+				t.Errorf("racing sign-in: %v", err)
+			} else if s.Created {
+				created.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if created.Load() != 1 {
+		t.Errorf("created %d times", created.Load())
 	}
 }

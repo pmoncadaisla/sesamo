@@ -20,6 +20,8 @@ import (
 
 // Claims are the identity claims extracted from a validated ID token.
 type Claims struct {
+	// Issuer and Subject identify the person for good; the email can change.
+	Issuer  string
 	Subject string
 	Email   string
 	// Name is the optional "name" claim (human display name); may be empty.
@@ -243,6 +245,10 @@ func (c *Client) ValidateIDToken(ctx context.Context, rawToken, expectedNonce st
 
 	out := &Claims{Email: email}
 	out.Subject, _ = claims["sub"].(string)
+	if out.Subject == "" {
+		return nil, fmt.Errorf("ID token has no sub claim")
+	}
+	out.Issuer = c.Issuer
 	out.Name, _ = claims["name"].(string)
 	out.HostedDomain, _ = claims["hd"].(string)
 
