@@ -21,6 +21,7 @@ import com.maspassword.app.App
 import com.maspassword.app.Bg
 import com.maspassword.app.R
 import com.maspassword.app.Session
+import com.maspassword.core.ItemData
 import com.maspassword.core.PasswordStrength
 import com.maspassword.core.Totp
 
