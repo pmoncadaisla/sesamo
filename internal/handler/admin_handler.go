@@ -38,7 +38,7 @@ func (h *AdminHandler) ListUsers(c *gin.Context) {
 		return
 	}
 	for i := range users {
-		users[i].IsAdmin = h.adminEmails.Contains(users[i].Email)
+		users[i].IsAdmin = h.adminEmails.Contains(users[i].Email) || h.adminEmails.Contains(users[i].KeyEmail)
 	}
 	if users == nil {
 		users = []repository.AdminUserRow{}
@@ -84,7 +84,7 @@ func (h *AdminHandler) Invite(c *gin.Context) {
 		if admin.DisplayName != "" {
 			actor = admin.DisplayName
 		} else {
-			actor = admin.Email
+			actor = admin.CurrentEmail()
 		}
 	}
 	h.sendInvitation(email, actor)

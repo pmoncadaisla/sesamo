@@ -285,6 +285,26 @@ The person runs the reset themselves in one of two ways:
 
 The person and their team admins get an email. The audit log records `account.reset` (self-service), `account.reset_requested` (an admin sends the link) and `account.reset_confirmed` (the person runs it), always with the email of the account.
 
+## When someone's email changes
+
+SSO finds the account by email, so a new address at the identity provider (a company changing its domain, say) would open a new, empty account. Do not fix it by editing `users.email` on an account that already has a master password: clients salt its keys with that address, and the vault would stop opening.
+
+Record the new address instead. It finds the account at sign-in and is the one people see, while the old one stays as the salt:
+
+```sql
+-- Accounts with a master password
+INSERT INTO user_login_emails (user_id, email)
+SELECT id, 'ana@new.example' FROM users WHERE email = 'ana@old.example';
+
+-- Invited accounts that were never set up have no keys: rename them
+UPDATE users SET email = 'ana@new.example'
+ WHERE email = 'ana@old.example' AND public_key IS NULL AND srp_verifier IS NULL;
+```
+
+- Go person by person, from the identity provider's own list. Swapping the domain for everyone can hand an account to a namesake.
+- If the person already signed in with the new address, that second account stays in the database but SSO no longer opens it. Have them move anything they saved there first.
+- They keep the master password of the original account.
+
 ## Audit
 
 Every relevant action writes a JSON line to stdout:

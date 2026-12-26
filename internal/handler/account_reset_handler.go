@@ -48,7 +48,8 @@ func (h *AccountResetHandler) ResetOwn(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "NOT_FOUND", "message": "user not found"}})
 		return
 	}
-	if !strings.EqualFold(strings.TrimSpace(req.ConfirmEmail), user.Email) {
+	confirm := strings.TrimSpace(req.ConfirmEmail)
+	if !strings.EqualFold(confirm, user.CurrentEmail()) && !strings.EqualFold(confirm, user.Email) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "CONFIRM_MISMATCH", "message": "confirm_email does not match the account"}})
 		return
 	}

@@ -224,11 +224,11 @@ func (s *teamService) notifyMemberAdded(teamID, actorID uuid.UUID, member *model
 			log.Printf("notify member added: getting actor: %v", err)
 			return
 		}
-		actorName := displayOrEmail(actor.DisplayName, actor.Email)
-		memberName := displayOrEmail(member.DisplayName, member.Email)
+		actorName := displayOrEmail(actor.DisplayName, actor.CurrentEmail())
+		memberName := displayOrEmail(member.DisplayName, member.CurrentEmail())
 
-		if err := s.mailer.SendMemberInvited(ctx, member.Email, team.Name, actorName, role); err != nil {
-			log.Printf("sending invite email to %s: %v", member.Email, err)
+		if err := s.mailer.SendMemberInvited(ctx, member.CurrentEmail(), team.Name, actorName, role); err != nil {
+			log.Printf("sending invite email to %s: %v", member.CurrentEmail(), err)
 		}
 
 		admins, err := s.teamRepo.ListMembers(ctx, teamID)
@@ -274,15 +274,15 @@ func (s *teamService) notifyPromoted(teamID, actorID, promotedID uuid.UUID) {
 			log.Printf("notify promoted: getting promoted user: %v", err)
 			return
 		}
-		actorName := displayOrEmail(actor.DisplayName, actor.Email)
-		promotedName := displayOrEmail(promoted.DisplayName, promoted.Email)
+		actorName := displayOrEmail(actor.DisplayName, actor.CurrentEmail())
+		promotedName := displayOrEmail(promoted.DisplayName, promoted.CurrentEmail())
 
 		members, err := s.teamRepo.ListMembers(ctx, teamID)
 		if err != nil {
 			log.Printf("notify promoted: listing members: %v", err)
 			return
 		}
-		recipients := map[string]struct{}{promoted.Email: {}}
+		recipients := map[string]struct{}{promoted.CurrentEmail(): {}}
 		for _, m := range members {
 			if m.Role == "admin" {
 				recipients[m.Email] = struct{}{}

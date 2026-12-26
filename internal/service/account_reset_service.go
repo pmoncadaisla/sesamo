@@ -104,7 +104,7 @@ func (s *accountResetService) RequestReset(ctx context.Context, adminID, targetI
 	}
 	actor := "un administrador"
 	if admin, err := s.userRepo.GetByID(ctx, adminID); err == nil {
-		actor = displayOrEmail(admin.DisplayName, admin.Email)
+		actor = displayOrEmail(admin.DisplayName, admin.CurrentEmail())
 	}
 
 	token, hash, err := newResetToken()
@@ -122,10 +122,10 @@ func (s *accountResetService) RequestReset(ctx context.Context, adminID, targetI
 	}
 
 	link := s.appBaseURL + "/app#/reset/" + token
-	if err := s.mailer.SendResetRequest(ctx, user.Email, actor, link, int(ResetLinkTTL.Hours())); err != nil {
+	if err := s.mailer.SendResetRequest(ctx, user.CurrentEmail(), actor, link, int(ResetLinkTTL.Hours())); err != nil {
 		return nil, fmt.Errorf("sending reset link: %w", err)
 	}
-	return &ResetRequestInfo{Email: user.Email, RequestedBy: actor, ExpiresAt: req.ExpiresAt}, nil
+	return &ResetRequestInfo{Email: user.CurrentEmail(), RequestedBy: actor, ExpiresAt: req.ExpiresAt}, nil
 }
 
 func (s *accountResetService) GetResetRequest(ctx context.Context, token string) (*ResetRequestInfo, error) {
@@ -133,7 +133,7 @@ func (s *accountResetService) GetResetRequest(ctx context.Context, token string)
 	if err != nil {
 		return nil, err
 	}
-	return &ResetRequestInfo{Email: user.Email, RequestedBy: s.requesterName(ctx, req), ExpiresAt: req.ExpiresAt}, nil
+	return &ResetRequestInfo{Email: user.CurrentEmail(), RequestedBy: s.requesterName(ctx, req), ExpiresAt: req.ExpiresAt}, nil
 }
 
 func (s *accountResetService) ConfirmReset(ctx context.Context, token string) (*ResetResult, error) {
@@ -174,7 +174,7 @@ func (s *accountResetService) requesterName(ctx context.Context, req *models.Acc
 	if err != nil {
 		return "un administrador"
 	}
-	return displayOrEmail(admin.DisplayName, admin.Email)
+	return displayOrEmail(admin.DisplayName, admin.CurrentEmail())
 }
 
 func (s *accountResetService) reset(ctx context.Context, user *models.User, actor string) (*ResetResult, error) {
@@ -194,7 +194,7 @@ func (s *accountResetService) reset(ctx context.Context, user *models.User, acto
 
 	s.notify(user, actor)
 
-	return &ResetResult{TargetID: user.ID, TargetEmail: user.Email, Summary: *summary}, nil
+	return &ResetResult{TargetID: user.ID, TargetEmail: user.CurrentEmail(), Summary: *summary}, nil
 }
 
 func hasEncryption(u *models.User) bool {
@@ -228,8 +228,8 @@ func (s *accountResetService) notify(user *models.User, actor string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 
-		if err := s.mailer.SendAccountReset(ctx, user.Email, actor); err != nil {
-			log.Printf("sending account-reset email to %s: %v", user.Email, err)
+		if err := s.mailer.SendAccountReset(ctx, user.CurrentEmail(), actor); err != nil {
+			log.Printf("sending account-reset email to %s: %v", user.CurrentEmail(), err)
 		}
 
 		if s.teamRepo == nil {
@@ -237,10 +237,10 @@ func (s *accountResetService) notify(user *models.User, actor string) {
 		}
 		teams, err := s.teamRepo.ListByUser(ctx, user.ID)
 		if err != nil {
-			log.Printf("account reset: listing teams of %s: %v", user.Email, err)
+			log.Printf("account reset: listing teams of %s: %v", user.CurrentEmail(), err)
 			return
 		}
-		memberName := displayOrEmail(user.DisplayName, user.Email)
+		memberName := displayOrEmail(user.DisplayName, user.CurrentEmail())
 		for _, team := range teams {
 			members, err := s.teamRepo.ListMembers(ctx, team.ID)
 			if err != nil {

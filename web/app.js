@@ -172,7 +172,7 @@ async function handleRoute() {
   // Locked: keep the lock screen no matter where the hash points.
   // (token is still valid; only the in-memory keys were wiped.)
   if (token && lockContext && !encKey) {
-    document.getElementById('lock-email').textContent = lockContext.email || '';
+    document.getElementById('lock-email').textContent = shownEmail();
     showAuthScreen('lock');
     return;
   }
@@ -613,7 +613,7 @@ function lockVault() {
   const search = document.getElementById('search-input');
   if (search) search.value = '';
   showDetailEmpty();
-  document.getElementById('lock-email').textContent = lockContext.email || '';
+  document.getElementById('lock-email').textContent = shownEmail();
   document.getElementById('lock-password').value = '';
   showAuthScreen('lock');
 }
@@ -981,11 +981,11 @@ async function initIAPSession() {
         pendingRoute = location.hash;
       }
       showAuthScreen('iap-unlock');
-      document.getElementById('iap-unlock-email').textContent = iapSession.email;
+      document.getElementById('iap-unlock-email').textContent = shownEmail();
     } else {
       // First time — show setup screen
       showAuthScreen('iap-setup');
-      document.getElementById('iap-setup-email').textContent = iapSession.email;
+      document.getElementById('iap-setup-email').textContent = shownEmail();
     }
     return true;
   } catch {
@@ -1184,9 +1184,9 @@ function openResetAccountModal() {
 
 async function resetOwnAccount() {
   const typed = document.getElementById('reset-confirm-email').value.trim();
-  const email = iapSession?.email || '';
+  const accepted = [iapSession?.email, iapSession?.login_email].filter(Boolean).map(e => e.toLowerCase());
   if (!typed) return toast(t('toast.fillAllFields'), true);
-  if (typed.toLowerCase() !== email.toLowerCase()) return toast(t('toast.resetEmailMismatch'), true);
+  if (!accepted.includes(typed.toLowerCase())) return toast(t('toast.resetEmailMismatch'), true);
 
   const btn = document.getElementById('btn-confirm-reset-account');
   btn.disabled = true;
@@ -1205,7 +1205,7 @@ async function resetOwnAccount() {
     closeModal('modal-reset-account');
     toast(t('toast.resetDone'));
     showAuthScreen('iap-setup');
-    document.getElementById('iap-setup-email').textContent = iapSession.email;
+    document.getElementById('iap-setup-email').textContent = shownEmail();
   } catch (e) {
     toast(t('toast.resetFailed', { error: e.message }), true);
   } finally {
@@ -1226,12 +1226,12 @@ function showRecoveryKeyScreen(recoveryKey, onContinue) {
 }
 
 async function recover() {
-  const email = document.getElementById('recover-email').value.trim();
+  const typedEmail = document.getElementById('recover-email').value.trim();
   const recoveryKeyInput = document.getElementById('recover-key').value.trim();
   const pw = document.getElementById('recover-password').value;
   const confirm = document.getElementById('recover-confirm').value;
 
-  if (!email || !recoveryKeyInput || !pw) return toast(t('toast.fillAllFields'), true);
+  if (!typedEmail || !recoveryKeyInput || !pw) return toast(t('toast.fillAllFields'), true);
   if (pw !== confirm) return toast(t('toast.passwordsMismatch'), true);
   if (pw.length < 8) return toast(t('toast.passwordTooShort'), true);
 
@@ -1241,7 +1241,10 @@ async function recover() {
 
   try {
     // 1. Get recovery data from server
-    const recoveryData = await api('GET', `/auth/recovery/${encodeURIComponent(email)}`);
+    const recoveryData = await api('GET', `/auth/recovery/${encodeURIComponent(typedEmail)}`);
+    // Keys are salted with the address the account was set up with, which is
+    // not the typed one when the person's address has changed since.
+    const email = recoveryData.email || typedEmail;
 
     // 2. Derive recovery AES key and decrypt private key
     const recoveryAesKey = await deriveRecoveryKey(recoveryKeyInput, email);
@@ -2733,6 +2736,12 @@ function renderSharedItem(data) {
 // server origin, the account email and the device API token. NEVER any key
 // material: the phone asks for the master password locally and derives the
 // encryption keys on-device (zero-knowledge, same as the web client).
+
+// The address people know the account by. Keys are derived from
+// iapSession.email / lockContext.email, never from this one.
+function shownEmail() {
+  return iapSession?.login_email || lockContext?.email || iapSession?.email || '';
+}
 
 function currentUserEmail() {
   return lockContext?.email || iapSession?.email || '';

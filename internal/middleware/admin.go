@@ -24,7 +24,7 @@ func AdminOnly(userRepo repository.UserRepository, adminEmails config.AdminEmail
 			return
 		}
 
-		if !adminEmails.Contains(user.Email) {
+		if !adminEmails.Contains(user.Email) && !adminEmails.Contains(user.CurrentEmail()) {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
 				"error": gin.H{"code": "FORBIDDEN", "message": "admin access required"},
 			})

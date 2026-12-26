@@ -13,8 +13,8 @@ android {
         applicationId = "com.maspassword.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
-        versionName = "0.24.0"
+        versionCode = 28
+        versionName = "0.24.1"
     }
 
     buildTypes {

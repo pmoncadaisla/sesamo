@@ -75,6 +75,11 @@ func (s *authService) Signup(ctx context.Context, req dto.SignupRequest) (*dto.S
 	// Check for placeholder user (created via team invitation)
 	existing, err := s.userRepo.GetByEmail(ctx, req.Email)
 	if err == nil && existing.SRPVerifier == nil {
+		// The request derived its keys from the typed address; stored under an
+		// account with another key identity they could never be opened again.
+		if existing.Email != req.Email {
+			return nil, fmt.Errorf("signup failed")
+		}
 		// Placeholder user — fill in credentials
 		if err := s.userRepo.UpdateSRPCredentials(ctx, existing.ID, req.SRPSalt, req.SRPVerifier); err != nil {
 			return nil, fmt.Errorf("updating placeholder credentials: %w", err)
@@ -260,6 +265,9 @@ func (s *authService) GetSessionInfo(ctx context.Context, userID uuid.UUID) (*dt
 		Token:           token,
 	}
 
+	if user.LoginEmail != nil {
+		resp.LoginEmail = *user.LoginEmail
+	}
 	if user.EncryptedPrivateKey != nil {
 		resp.EncryptedPrivateKey = *user.EncryptedPrivateKey
 	}
@@ -312,6 +320,7 @@ func (s *authService) GetRecoveryData(ctx context.Context, email string) (*dto.R
 	}
 
 	return &dto.RecoveryDataResponse{
+		Email:                       user.Email,
 		RecoveryEncryptedPrivateKey: *user.RecoveryEncryptedPrivateKey,
 		PublicKey:                   *user.PublicKey,
 	}, nil

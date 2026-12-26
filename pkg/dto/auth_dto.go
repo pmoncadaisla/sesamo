@@ -38,8 +38,11 @@ type LoginStep2Response struct {
 }
 
 type SessionInfoResponse struct {
-	UserID              string `json:"user_id"`
+	UserID string `json:"user_id"`
+	// Email is what clients derive keys from; LoginEmail, when present, is the
+	// person's current address and only for display.
 	Email               string `json:"email"`
+	LoginEmail          string `json:"login_email,omitempty"`
 	DisplayName         string `json:"display_name"`
 	AuthMethod          string `json:"auth_method"`
 	EncryptionSetup     bool   `json:"encryption_setup"`
@@ -58,6 +61,9 @@ type SetupEncryptionRequest struct {
 }
 
 type RecoveryDataResponse struct {
+	// Email is the address the recovery key was derived with. It differs from
+	// the requested one when the person's address changed.
+	Email                       string `json:"email"`
 	RecoveryEncryptedPrivateKey string `json:"recovery_encrypted_private_key"`
 	PublicKey                   string `json:"public_key"`
 }

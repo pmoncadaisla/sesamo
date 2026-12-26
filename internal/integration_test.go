@@ -2,6 +2,7 @@ package internal_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	gosrp "github.com/opencoff/go-srp"
 
 	"github.com/masorange/maspassword/internal/handler"
+	"github.com/masorange/maspassword/internal/models"
 	"github.com/masorange/maspassword/internal/oidc"
 	"github.com/masorange/maspassword/internal/repository"
 	"github.com/masorange/maspassword/internal/router"
@@ -338,4 +340,95 @@ func TestFullFlow(t *testing.T) {
 	t.Log("Optimistic Locking: OK (409 on stale version)")
 
 	t.Log("=== Full integration test passed! ===")
+}
+
+// TestLoginEmailChange covers a person whose address changed at the identity
+// provider: the new address must open the account they already had, and the
+// address their keys were derived with must reach the clients untouched.
+func TestLoginEmailChange(t *testing.T) {
+	ts, cleanup := setupTestServer(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	db, err := sqlx.Connect("postgres", os.Getenv("DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	users := repository.NewUserRepository(db)
+
+	const oldEmail, newEmail = "ana@old.example", "ana@new.example"
+	str := func(s string) *string { return &s }
+	account := &models.User{Email: oldEmail, SRPSalt: str("s"), SRPVerifier: str("v"),
+		PublicKey: str("pub"), EncryptedPrivateKey: str("enc"), RecoveryEncryptedPrivateKey: str("rec")}
+	if err := users.Create(ctx, account); err != nil {
+		t.Fatal(err)
+	}
+	// The empty account a sign-in with the new address already created.
+	duplicate, created, err := users.FindOrCreateByEmail(ctx, newEmail)
+	if err != nil || !created {
+		t.Fatalf("duplicate: created=%v err=%v", created, err)
+	}
+
+	db.MustExec("INSERT INTO user_login_emails (user_id, email) VALUES ($1, $2)", account.ID, newEmail)
+
+	for _, email := range []string{newEmail, "Ana@New.example", oldEmail} {
+		got, created, err := users.FindOrCreateByEmail(ctx, email)
+		if err != nil || created || got.ID != account.ID {
+			t.Errorf("%s: got %v created=%v err=%v, want the original account", email, got, created, err)
+		}
+	}
+	if got, err := users.GetByID(ctx, duplicate.ID); err != nil || got.CurrentEmail() != newEmail {
+		t.Errorf("duplicate by id: %v %v", got, err)
+	}
+	if _, err := db.Exec("INSERT INTO user_login_emails (user_id, email) VALUES ($1, $2)", duplicate.ID, newEmail); err == nil {
+		t.Error("two accounts share a login email")
+	}
+
+	token, err := service.IssueSessionJWT([]byte("test-secret-key-for-integration"), account.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string, out any) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", ts.URL+path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s: status %d", path, res.StatusCode)
+		}
+		if err := json.NewDecoder(res.Body).Decode(out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var session dto.SessionInfoResponse
+	get("/api/auth/session", &session)
+	if session.Email != oldEmail || session.LoginEmail != newEmail || !session.EncryptionSetup {
+		t.Errorf("session = %+v", session)
+	}
+	var recovery dto.RecoveryDataResponse
+	get("/auth/recovery/"+newEmail, &recovery)
+	if recovery.Email != oldEmail || recovery.RecoveryEncryptedPrivateKey != "rec" {
+		t.Errorf("recovery = %+v", recovery)
+	}
+
+	// Teams show the current address, and inviting it reaches the account.
+	teams := repository.NewTeamRepository(db)
+	team := &models.Team{Name: "t", OwnerID: account.ID}
+	if err := teams.Create(ctx, team); err != nil {
+		t.Fatal(err)
+	}
+	db.MustExec("INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'admin') ON CONFLICT DO NOTHING", team.ID, account.ID)
+	members, err := teams.ListMembers(ctx, team.ID)
+	if err != nil || len(members) != 1 || members[0].Email != newEmail {
+		t.Errorf("members = %+v err=%v", members, err)
+	}
+	rows, err := repository.NewAdminRepository(db).ListUsers(ctx)
+	if err != nil || len(rows) != 2 {
+		t.Errorf("admin list = %+v err=%v", rows, err)
+	}
 }
