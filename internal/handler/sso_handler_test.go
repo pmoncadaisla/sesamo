@@ -35,6 +35,9 @@ const (
 type fakeUserRepo struct {
 	mu    sync.Mutex
 	users map[string]*models.User
+
+	refuseIdentity bool
+	lastIdentity   repository.Identity
 }
 
 func newFakeUserRepo() *fakeUserRepo {
@@ -101,7 +104,26 @@ func (m *fakeUserRepo) UpdateDisplayName(_ context.Context, id uuid.UUID, name s
 	return repository.ErrUserNotFound
 }
 
-func (m *fakeUserRepo) GetPublicKey(_ context.Context, _ uuid.UUID) (string, error) { return "", nil }
+func (m *fakeUserRepo) GetPublicKey(_ context.Context, _ uuid.UUID) (string, error)  { return "", nil }
+func (m *fakeUserRepo) CountMasterKeyVaults(context.Context, uuid.UUID) (int, error) { return 0, nil }
+
+// ResolveIdentity keeps the rules the handler depends on; the real ones are
+// tested against PostgreSQL in the integration test.
+func (m *fakeUserRepo) ResolveIdentity(ctx context.Context, id repository.Identity, allowCreate bool) (*repository.SignIn, error) {
+	if m.refuseIdentity {
+		return nil, repository.ErrIdentityConflict
+	}
+	m.lastIdentity = id
+	if u, err := m.GetByEmail(ctx, id.Email); err == nil {
+		return &repository.SignIn{User: u}, nil
+	}
+	if !allowCreate {
+		return nil, repository.ErrUserNotFound
+	}
+	u, created, err := m.FindOrCreateByEmail(ctx, id.Email)
+	return &repository.SignIn{User: u, Created: created, Linked: true}, err
+}
+
 func (m *fakeUserRepo) GetPublicKeysByIDs(_ context.Context, _ []uuid.UUID) (map[uuid.UUID]string, error) {
 	return nil, nil
 }
@@ -630,5 +652,31 @@ func TestSSO_CallbackInvitationOnly(t *testing.T) {
 	env.router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "/app#sso=") {
 		t.Fatalf("invited sign-in = %d, want 200 with session hand-off", w.Code)
+	}
+}
+
+func TestSSO_CallbackUsesSubject(t *testing.T) {
+	env := newSSOTestEnv(t, nil)
+	callback := func(change func(jwt.MapClaims)) *httptest.ResponseRecorder {
+		stateParam, state := env.startFlow(t)
+		claims := validClaims(state.Nonce)
+		change(claims)
+		env.setClaims(claims)
+		w := httptest.NewRecorder()
+		env.router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/auth/sso/google/callback?code=c&state="+url.QueryEscape(stateParam), nil))
+		return w
+	}
+	if w := callback(func(jwt.MapClaims) {}); w.Code != http.StatusOK {
+		t.Fatalf("sign-in = %d", w.Code)
+	}
+	if got, want := env.userRepo.lastIdentity, (repository.Identity{Issuer: ssoTestIssuer, Subject: "sub-1", Email: "ana.perez@example.com"}); got != want {
+		t.Errorf("identity = %+v, want %+v", got, want)
+	}
+	if w := callback(func(c jwt.MapClaims) { delete(c, "sub") }); w.Code != http.StatusUnauthorized {
+		t.Errorf("token without sub = %d, want 401", w.Code)
+	}
+	env.userRepo.refuseIdentity = true
+	if w := callback(func(jwt.MapClaims) {}); w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "/app#sso=") {
+		t.Errorf("conflicting identity = %d, want 403 and no session", w.Code)
 	}
 }

@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"log"
@@ -216,21 +217,32 @@ func (h *SSOHandler) Callback(c *gin.Context) {
 
 	// Invitation-only instances never mint an account at sign-in: the email
 	// must already exist (admin or team invitation) or the door stays shut.
-	if h.policy.RequireInvitation(c.Request.Context()) {
-		if _, err := h.userRepo.GetByEmail(c.Request.Context(), claims.Email); err != nil {
-			log.Printf("sso %s: %s is not invited (invitation-only)", providerID, claims.Email)
-			h.errorPage(c, http.StatusForbidden, "This Sésamo is invitation-only. Ask an administrator to invite "+claims.Email+".")
-			return
-		}
+	signIn, err := h.userRepo.ResolveIdentity(c.Request.Context(),
+		repository.Identity{Issuer: claims.Issuer, Subject: claims.Subject, Email: claims.Email},
+		!h.policy.RequireInvitation(c.Request.Context()))
+	if errors.Is(err, repository.ErrUserNotFound) {
+		log.Printf("sso %s: %s is not invited (invitation-only)", providerID, claims.Email)
+		h.errorPage(c, http.StatusForbidden, "This Sésamo is invitation-only. Ask an administrator to invite "+claims.Email+".")
+		return
 	}
-
-	user, created, err := h.userRepo.FindOrCreateByEmail(c.Request.Context(), claims.Email)
+	if errors.Is(err, repository.ErrIdentityConflict) {
+		log.Printf("sso %s: refused %s: its account is tied to another identity", providerID, claims.Email)
+		h.errorPage(c, http.StatusForbidden, "The account of "+claims.Email+" belongs to a different sign-in identity. Ask an administrator for help.")
+		return
+	}
 	if err != nil {
-		log.Printf("sso %s: find-or-create %s: %v", providerID, claims.Email, err)
+		log.Printf("sso %s: resolving %s: %v", providerID, claims.Email, err)
 		h.errorPage(c, http.StatusInternalServerError, "Could not resolve your account.")
 		return
 	}
-	if created {
+	user := signIn.User
+	if signIn.Linked {
+		log.Printf("sso %s: identity tied to account %s", providerID, user.ID)
+	}
+	if signIn.PreviousEmail != "" {
+		log.Printf("sso %s: account %s changed email from %s to %s", providerID, user.ID, signIn.PreviousEmail, claims.Email)
+	}
+	if signIn.Created {
 		h.sendWelcome(user.Email)
 	}
 

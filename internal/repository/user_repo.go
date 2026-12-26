@@ -26,6 +26,12 @@ type UserRepository interface {
 	// created the account — callers use it for one-time actions (welcome
 	// email); a creation lost to a concurrent race reports false.
 	FindOrCreateByEmail(ctx context.Context, email string) (*models.User, bool, error)
+	// ResolveIdentity is the sign-in through an identity provider.
+	ResolveIdentity(ctx context.Context, id Identity, allowCreate bool) (*SignIn, error)
+	// CountMasterKeyVaults counts the personal vaults with items that are still
+	// encrypted under the master-password key and not under one of their own.
+	// Recovering the account with the recovery key leaves those unreadable.
+	CountMasterKeyVaults(ctx context.Context, userID uuid.UUID) (int, error)
 	UpdateKeys(ctx context.Context, userID uuid.UUID, publicKey, encryptedPrivateKey string) error
 	UpdateSRPCredentials(ctx context.Context, userID uuid.UUID, srpSalt, srpVerifier string) error
 	UpdateRecoveryKey(ctx context.Context, userID uuid.UUID, recoveryEncryptedPrivateKey string) error
@@ -63,8 +69,16 @@ func (r *userRepo) Create(ctx context.Context, user *models.User) error {
 }
 
 func (r *userRepo) GetByID(ctx context.Context, id uuid.UUID) (*models.User, error) {
+	return getUserByID(ctx, r.db, id)
+}
+
+func (r *userRepo) GetByEmail(ctx context.Context, email string) (*models.User, error) {
+	return getUserByEmail(ctx, r.db, email)
+}
+
+func getUserByID(ctx context.Context, q sqlx.QueryerContext, id uuid.UUID) (*models.User, error) {
 	var user models.User
-	err := r.db.GetContext(ctx, &user, userSelect+" WHERE u.id = $1", id)
+	err := sqlx.GetContext(ctx, q, &user, userSelect+" WHERE u.id = $1", id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUserNotFound
 	}
@@ -74,9 +88,9 @@ func (r *userRepo) GetByID(ctx context.Context, id uuid.UUID) (*models.User, err
 	return &user, nil
 }
 
-func (r *userRepo) GetByEmail(ctx context.Context, email string) (*models.User, error) {
+func getUserByEmail(ctx context.Context, q sqlx.QueryerContext, email string) (*models.User, error) {
 	var user models.User
-	err := r.db.GetContext(ctx, &user, userSelect+`
+	err := sqlx.GetContext(ctx, q, &user, userSelect+`
 		 WHERE l.email = lower($1) OR u.email = $1
 		 ORDER BY (l.email IS NOT NULL AND l.email = lower($1)) DESC LIMIT 1`, email)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -213,6 +227,18 @@ func (r *userRepo) UpdateDisplayName(ctx context.Context, userID uuid.UUID, disp
 		return ErrUserNotFound
 	}
 	return nil
+}
+
+func (r *userRepo) CountMasterKeyVaults(ctx context.Context, userID uuid.UUID) (int, error) {
+	var n int
+	err := r.db.GetContext(ctx, &n, `
+		SELECT count(*) FROM vaults v
+		 WHERE v.owner_id = $1 AND v.team_id IS NULL AND NOT `+personalOwnKey+`
+		   AND EXISTS (SELECT 1 FROM items i WHERE i.vault_id = v.id)`, userID)
+	if err != nil {
+		return 0, fmt.Errorf("counting vaults under the master key: %w", err)
+	}
+	return n, nil
 }
 
 func isUniqueViolation(err error) bool {

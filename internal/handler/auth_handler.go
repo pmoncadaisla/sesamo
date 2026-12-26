@@ -211,6 +211,11 @@ func (h *AuthHandler) Recover(c *gin.Context) {
 	}
 
 	if err := h.authService.Recover(c.Request.Context(), req); err != nil {
+		var lost *service.UnrecoverableVaultsError
+		if errors.As(err, &lost) {
+			c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": "UNRECOVERABLE_VAULTS", "message": err.Error(), "count": lost.Count}})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "RECOVERY_FAILED", "message": "recovery failed"}})
 		return
 	}

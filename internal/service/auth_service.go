@@ -28,6 +28,15 @@ import (
 )
 
 var ErrInvalidCredentials = errors.New("invalid credentials")
+
+// UnrecoverableVaultsError stops a recovery that would leave Count personal
+// vaults unreadable, until the caller accepts it.
+type UnrecoverableVaultsError struct{ Count int }
+
+func (e *UnrecoverableVaultsError) Error() string {
+	return fmt.Sprintf("%d vaults cannot be recovered with the recovery key", e.Count)
+}
+
 var ErrInvitationRequired = errors.New("invitation required")
 var ErrSessionNotFound = errors.New("session not found or expired")
 
@@ -385,6 +394,20 @@ func (s *authService) Recover(ctx context.Context, req dto.RecoverRequest) error
 	userID, err := uuid.Parse(userIDStr)
 	if err != nil {
 		return fmt.Errorf("recovery failed")
+	}
+
+	// The recovery key gives back the private key, not the old master-password
+	// key. Say so before replacing anything, and keep the challenge open for
+	// the confirmed retry.
+	if !req.AcceptVaultLoss {
+		n, err := s.userRepo.CountMasterKeyVaults(ctx, userID)
+		if err != nil {
+			return fmt.Errorf("recovery failed")
+		}
+		if n > 0 {
+			s.recoveryStore.Set(req.ChallengeID, nonce, userIDStr)
+			return &UnrecoverableVaultsError{Count: n}
+		}
 	}
 
 	if err := s.userRepo.UpdateFullCredentials(ctx, userID, req.SRPSalt, req.SRPVerifier, req.EncryptedPrivateKey, req.RecoveryEncryptedPrivateKey); err != nil {

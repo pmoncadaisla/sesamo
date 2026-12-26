@@ -6,18 +6,21 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/masorange/maspassword/internal/models"
+	"github.com/masorange/maspassword/internal/repository"
 	"github.com/masorange/maspassword/internal/srp"
 	"github.com/masorange/maspassword/pkg/dto"
 )
 
 // stubUserRepo is a minimal repository.UserRepository for testing Recover.
 type stubUserRepo struct {
+	masterKeyVaults     int
 	updateFullCalledFor *uuid.UUID
 }
 
@@ -30,6 +33,12 @@ func (s *stubUserRepo) GetByEmail(context.Context, string) (*models.User, error)
 }
 func (s *stubUserRepo) FindOrCreateByEmail(context.Context, string) (*models.User, bool, error) {
 	return nil, false, nil
+}
+func (s *stubUserRepo) ResolveIdentity(context.Context, repository.Identity, bool) (*repository.SignIn, error) {
+	return nil, repository.ErrUserNotFound
+}
+func (s *stubUserRepo) CountMasterKeyVaults(context.Context, uuid.UUID) (int, error) {
+	return s.masterKeyVaults, nil
 }
 func (s *stubUserRepo) UpdateKeys(context.Context, uuid.UUID, string, string) error { return nil }
 func (s *stubUserRepo) UpdateSRPCredentials(context.Context, uuid.UUID, string, string) error {
@@ -134,5 +143,27 @@ func TestParseRSAPublicKeyJWK_RoundTrip(t *testing.T) {
 	}
 	if parsed.E != pub.E || parsed.N.Cmp(pub.N) != 0 {
 		t.Fatalf("parsed key mismatch: got E=%d N=%s", parsed.E, parsed.N)
+	}
+}
+
+func TestRecover_WarnsBeforeLosingVaults(t *testing.T) {
+	repo := &stubUserRepo{masterKeyVaults: 2}
+	s := &authService{userRepo: repo, recoveryStore: srp.NewStore(time.Minute)}
+	s.recoveryStore.Set("c", []byte("nonce"), uuid.NewString())
+	req := dto.RecoverRequest{ChallengeID: "c", Nonce: "nonce", SRPSalt: "s", SRPVerifier: "v", EncryptedPrivateKey: "e", RecoveryEncryptedPrivateKey: "r"}
+
+	var lost *UnrecoverableVaultsError
+	if err := s.Recover(context.Background(), req); !errors.As(err, &lost) || lost.Count != 2 {
+		t.Fatalf("err = %v, want 2 unrecoverable vaults", err)
+	}
+	if repo.updateFullCalledFor != nil {
+		t.Fatal("credentials replaced before the person accepted")
+	}
+	req.AcceptVaultLoss = true
+	if err := s.Recover(context.Background(), req); err != nil || repo.updateFullCalledFor == nil {
+		t.Fatalf("accepted recovery: err = %v", err)
+	}
+	if err := s.Recover(context.Background(), req); err == nil {
+		t.Error("the challenge must work once")
 	}
 }
